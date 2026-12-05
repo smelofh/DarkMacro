@@ -1,0 +1,44 @@
+﻿<#
+.SYNOPSIS
+Compila o aplicativo Windows e verifica o executável antes de publicá-lo.
+.PARAMETER Saida
+Caminho do executável produzido.
+#>
+[CmdletBinding()]
+param([string]$Saida = (Join-Path $PSScriptRoot 'DarkMacro.exe'))
+
+$ErrorActionPreference = 'Stop'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
+if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) {
+    throw 'O compilador C# do .NET Framework não foi encontrado no Windows.'
+}
+$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Saida)
+if ([IO.Path]::GetExtension($destination) -ne '.exe' -or
+    !(Test-Path -LiteralPath ([IO.Path]::GetDirectoryName($destination)) -PathType Container)) {
+    throw 'Informe um arquivo .exe em uma pasta existente.'
+}
+$code = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Windows') -Filter '*.cs' -File | Sort-Object Name)
+if ($code.Count -eq 0) { throw 'O código C# não foi encontrado.' }
+
+$stage = Join-Path ([IO.Path]::GetTempPath()) ('PainelAtalhos-build-' + [guid]::NewGuid())
+$null = New-Item -ItemType Directory -Path $stage
+$candidate = Join-Path $stage 'DarkMacro.exe'
+$report = Join-Path $stage 'verificacao.log'
+$icon = Join-Path $PSScriptRoot 'PainelAtalhos.ico'
+try {
+    $options = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/warnaserror+', '/codepage:65001',
+        '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', "/out:$candidate", "/win32icon:$icon")
+    & $compiler @options @($code.FullName)
+    if ($LASTEXITCODE -ne 0) { throw "Falha na compilação. Código $LASTEXITCODE." }
+
+    $check = Start-Process -FilePath $candidate -ArgumentList ('--verificar "{0}"' -f $report) -WindowStyle Hidden -Wait -PassThru
+    $result = if (Test-Path -LiteralPath $report) { (Get-Content -LiteralPath $report -Raw).Trim() }
+    if ($check.ExitCode -ne 0 -or $result -ne 'OK') { throw "Falha na verificação: $result" }
+    Copy-Item -LiteralPath $candidate -Destination $destination -Force
+    Get-Item -LiteralPath $destination
+} finally {
+    foreach ($file in @($candidate, $report)) {
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+    }
+    if (!(Get-ChildItem -LiteralPath $stage -Force | Select-Object -First 1)) { Remove-Item -LiteralPath $stage }
+}
