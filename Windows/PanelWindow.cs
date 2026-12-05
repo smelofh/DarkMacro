@@ -354,11 +354,12 @@ namespace PainelAtalhos
                 else if (entry.IsDestination) await SendSelection(entry);
                 else
                 {
-                    var input = entry.Kind == "greeting" ? Clipboard.GetText() : "";
+                    var input = entry.Kind == "greeting" ? await MacroClipboard.ReadText() : "";
                     if (entry.Kind == "greeting" && input.Trim(' ', '\t', '\r', '\n').Length == 0)
                         throw new InvalidOperationException("Copie o nome do entregador antes de usar " + entry.Caption + ".");
-                    Clipboard.SetText(entry.Expand(input, DateTime.Now.Hour));
-                    if (Native.GetForegroundWindow() == active) Native.Press(Keys.V, true);
+                    if (!CanSend(active)) return;
+                    await MacroClipboard.WriteText(entry.Expand(input, DateTime.Now.Hour));
+                    if (CanSend(active)) Native.Press(Keys.V, true);
                 }
             }
             catch (Exception error)
@@ -373,13 +374,20 @@ namespace PainelAtalhos
         }
         async Task SendSelection(Shortcut entry)
         {
-            Clipboard.Clear();
+            uint beforeCopy = MacroClipboard.GetClipboardSequenceNumber();
             Native.Press(Keys.C, true);
-            var until = DateTime.UtcNow.AddMilliseconds(500);
-            while (!Clipboard.ContainsText() && DateTime.UtcNow < until && !closing) await Task.Delay(25);
+            var until = System.Diagnostics.Stopwatch.StartNew();
+            while (MacroClipboard.GetClipboardSequenceNumber() == beforeCopy && until.ElapsedMilliseconds < 1500)
+            {
+                if (closing || !settings.Active) return;
+                await Task.Delay(25);
+            }
             if (closing || !settings.Active) return;
-            if (!Clipboard.ContainsText()) throw new InvalidOperationException("Não foi possível copiar o texto selecionado.");
-            string text = Clipboard.GetText();
+            if (MacroClipboard.GetClipboardSequenceNumber() == beforeCopy)
+                throw new InvalidOperationException("Não foi possível copiar o texto selecionado.");
+            string text = await MacroClipboard.ReadText();
+            if (closing || !settings.Active) return;
+            if (text.Length == 0) throw new InvalidOperationException("A seleção copiada não contém texto.");
             var window = Native.FindWindow(entry.Title, Handle);
             if (window == IntPtr.Zero) throw new InvalidOperationException("Abra a janela “" + entry.Title + "” antes de usar a macro.");
             Native.Activate(window);
@@ -390,7 +398,8 @@ namespace PainelAtalhos
             Native.Click(point.X, point.Y);
             await Task.Delay(160);
             if (!CanSend(window)) return;
-            Clipboard.SetText(text);
+            await MacroClipboard.WriteText(text);
+            if (!CanSend(window)) return;
             Native.Press(Keys.V, true);
             await Task.Delay(160);
             if (CanSend(window)) Native.Press(Keys.Enter);
