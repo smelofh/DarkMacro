@@ -1,0 +1,91 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("DarkMacro")]
+[assembly: AssemblyProduct("DarkMacro")]
+[assembly: AssemblyVersion("2.1.5.0")]
+[assembly: AssemblyFileVersion("2.1.5.0")]
+
+namespace PainelAtalhos
+{
+    internal static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            if (args.Length == 2 && args[0] == "--verificar") return Verify(args[1]);
+            string folder = AppDomain.CurrentDomain.BaseDirectory;
+            string id;
+            using (var sha = SHA256.Create()) id = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(folder.ToUpperInvariant())))
+                .Replace('/', '_').Replace('+', '-').TrimEnd('=');
+            bool created;
+            using (var instance = new Mutex(true, @"Local\PainelAtalhos-" + id, out created))
+            {
+                if (!created) return 0;
+                try
+                {
+                    Native.SetProcessDPIAware();
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    Environment.CurrentDirectory = folder;
+                    var store = new SettingsStore(folder, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+                    string notice;
+                    var settings = store.Load(out notice);
+                    using (var window = new PanelWindow(store, settings, notice)) Application.Run(window);
+                    return 0;
+                }
+                catch (Exception error)
+                {
+                    MessageBox.Show(error.Message, "DarkMacro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return 1;
+                }
+            }
+        }
+
+        static int Verify(string report)
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "PainelAtalhos-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var installed = new Version(2, 1, 5, 0);
+                if (Updates.NewerVersion("{\"tag_name\":\"v2.1.5\"}", installed) != null ||
+                    Updates.NewerVersion("{\"tag_name\":\"v2.1.4\"}", installed) != null ||
+                    Updates.NewerVersion("{\"tag_name\":\"v2.1.6-beta\"}", installed) != null ||
+                    Updates.NewerVersion("{\"tag_name\":\"v2.1.6\"}", installed) != new Version(2, 1, 6, 0))
+                    throw new InvalidOperationException("Falha ao comparar versões do GitHub.");
+                Directory.CreateDirectory(folder);
+                var settings = Settings.Defaults();
+                settings.Entries[1].Body = "Linha 1\r\n\r\n\n\nLinha 2, com acento e %.\n\nLinha 3";
+                settings.Entries[2].X = -40;
+                settings.Entries[2].Title = "Destino local";
+                settings.Validate();
+                var store = new SettingsStore(folder, folder);
+                store.Save(new Settings(settings.Entries, false));
+                string notice;
+                var restored = store.Load(out notice);
+                if (notice != "" || restored.Active || restored.Entries[1].Expand("", 9) != "Linha 1\r\n\r\nLinha 2, com acento e %.\r\n\r\nLinha 3" ||
+                    restored.Entries[2].X != -40 || restored.Entries[2].Name != "Enviar seleção ao Destino local" ||
+                    !restored.Entries[0].Expand("  SERGIO  ", 9).StartsWith("Bom dia, Sergio!"))
+                    throw new InvalidOperationException("Falha na configuração ou na saudação.");
+                restored.Entries[1].Key = restored.Entries[0].Key;
+                bool rejected = false;
+                try { restored.Validate(); } catch (InvalidDataException) { rejected = true; }
+                if (!rejected) throw new InvalidOperationException("Tecla repetida não detectada.");
+                File.WriteAllText(report, "OK\n", Encoding.UTF8);
+                return 0;
+            }
+            catch (Exception error) { File.WriteAllText(report, error.Message, Encoding.UTF8); return 1; }
+            finally
+            {
+                string configuration = Path.Combine(folder, "PainelAtalhos.tsv");
+                if (File.Exists(configuration)) File.Delete(configuration);
+                if (Directory.Exists(folder)) Directory.Delete(folder);
+            }
+        }
+    }
+}
