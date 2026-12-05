@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("DarkMacro")]
 [assembly: AssemblyProduct("DarkMacro")]
-[assembly: AssemblyVersion("2.1.8.0")]
-[assembly: AssemblyFileVersion("2.1.8.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 
 namespace PainelAtalhos
 {
@@ -18,6 +18,8 @@ namespace PainelAtalhos
         [STAThread]
         static int Main(string[] args)
         {
+            if (args.Length == 7 && args[0] == "--instalar") return Updates.Install(args);
+            if (args.Length == 1 && args[0] == "--sincronizar-hora") return NtpClock.SyncWindows();
             if (args.Length == 2 && args[0] == "--verificar") return Verify(args[1]);
             string folder = AppDomain.CurrentDomain.BaseDirectory;
             string id;
@@ -66,6 +68,7 @@ namespace PainelAtalhos
                     Updates.NewerVersion("{\"tag_name\":\"v2.1.6-beta\"}", installed) != null ||
                     Updates.NewerVersion("{\"tag_name\":\"v2.1.6\"}", installed) != new Version(2, 1, 6, 0))
                     throw new InvalidOperationException("Falha ao comparar versões do GitHub.");
+                AlarmSchedule.Verify();
                 Directory.CreateDirectory(folder);
                 var settings = Settings.Defaults();
                 settings.Entries[1].Body = "Linha 1\r\n\r\n\n\nLinha 2, com acento e %.\n\nLinha 3";

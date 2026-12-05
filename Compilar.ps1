@@ -30,7 +30,8 @@ $saveIcon = Join-Path $PSScriptRoot 'DarkSave.ico'
 try {
     $options = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/warnaserror+', '/codepage:65001',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll',
-        "/out:$candidate", "/win32icon:$icon", "/resource:$saveIcon,DarkSave.ico")
+        "/out:$candidate", "/win32icon:$icon", "/resource:$saveIcon,DarkSave.ico",
+        "/resource:$PSScriptRoot\Windows\AlarmClock.wav,AlarmClock.wav")
     & $compiler @options @($code.FullName)
     if ($LASTEXITCODE -ne 0) { throw "Falha na compilação. Código $LASTEXITCODE." }
 
