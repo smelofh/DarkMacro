@@ -25,9 +25,11 @@ $null = New-Item -ItemType Directory -Path $stage
 $candidate = Join-Path $stage 'DarkMacro.exe'
 $report = Join-Path $stage 'verificacao.log'
 $icon = Join-Path $PSScriptRoot 'PainelAtalhos.ico'
+$saveIcon = Join-Path $PSScriptRoot 'DarkSave.ico'
 try {
     $options = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/warnaserror+', '/codepage:65001',
-        '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', "/out:$candidate", "/win32icon:$icon")
+        '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll',
+        "/out:$candidate", "/win32icon:$icon", "/resource:$saveIcon,DarkSave.ico")
     & $compiler @options @($code.FullName)
     if ($LASTEXITCODE -ne 0) { throw "Falha na compilação. Código $LASTEXITCODE." }
 
