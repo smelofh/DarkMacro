@@ -5,7 +5,8 @@ Compila o aplicativo Windows e verifica o executável antes de publicá-lo.
 Caminho do executável produzido.
 #>
 [CmdletBinding()]
-param([string]$Saida = (Join-Path $PSScriptRoot 'DarkMacro.exe'))
+param([string]$Saida = (Join-Path $PSScriptRoot 'DarkMacro.exe'),
+      [System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificado)
 
 $ErrorActionPreference = 'Stop'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
@@ -36,6 +37,10 @@ try {
     $check = Start-Process -FilePath $candidate -ArgumentList ('--verificar "{0}"' -f $report) -WindowStyle Hidden -Wait -PassThru
     $result = if (Test-Path -LiteralPath $report) { (Get-Content -LiteralPath $report -Raw).Trim() }
     if ($check.ExitCode -ne 0 -or $result -ne 'OK') { throw "Falha na verificação: $result" }
+    if ($Certificado) {
+        $signature = Set-AuthenticodeSignature -FilePath $candidate -Certificate $Certificado -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+        if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) { throw "Falha ao assinar: $($signature.StatusMessage)" }
+    }
     Copy-Item -LiteralPath $candidate -Destination $destination -Force
     Get-Item -LiteralPath $destination
 } finally {

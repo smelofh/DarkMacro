@@ -7,11 +7,16 @@ namespace PainelAtalhos
 {
     internal static class Updates
     {
-        public const string Page = "https://github.com/smelofh/DarkMacro/releases/latest";
+        public const string Download = "https://github.com/smelofh/DarkMacro/releases/latest/download/DarkMacro.exe";
         const string Api = "https://api.github.com/repos/smelofh/DarkMacro/releases/latest";
 
         public static Version Check(Version installed)
         {
+            // O compilador legado usa SSL 3.0 e TLS 1.0 por padrão. O GitHub exige TLS moderno.
+            var protocols = ServicePointManager.SecurityProtocol;
+            if (protocols != SecurityProtocolType.SystemDefault &&
+                (protocols & (SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13)) == 0)
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             var request = (HttpWebRequest)WebRequest.Create(Api);
             request.UserAgent = "DarkMacro/" + installed.ToString(3);
             request.Accept = "application/vnd.github+json";
