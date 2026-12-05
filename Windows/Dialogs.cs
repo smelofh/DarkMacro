@@ -98,8 +98,18 @@ namespace PainelAtalhos
             {
                 Theme.Label(this, "Nome para simular", 20, y, 550, 22, Theme.Muted);
                 example = Theme.Edit(this, "Nome para simular", 20, y + 24, 550, 42);
-                var text = Clipboard.GetText();
-                example.Text = String.IsNullOrWhiteSpace(text) ? "Mariana" : text;
+                example.Text = "Mariana";
+                bool edited = false;
+                example.TextChanged += delegate { edited = true; };
+                Shown += async delegate
+                {
+                    try
+                    {
+                        var text = await MacroClipboard.ReadText();
+                        if (!IsDisposed && !edited && !String.IsNullOrWhiteSpace(text)) example.Text = text;
+                    }
+                    catch (InvalidOperationException) { }
+                };
                 y += 80;
             }
             Theme.Label(this, "Resultado", 20, y, 550, 22, Theme.Muted);
