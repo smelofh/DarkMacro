@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace PainelAtalhos
 {
-    internal sealed class PanelWindow : Form
+    internal sealed class PanelWindow : Form, IMessageFilter
     {
         readonly SettingsStore store;
         Settings settings;
@@ -15,7 +15,11 @@ namespace PainelAtalhos
         readonly ShortcutList list = new ShortcutList();
         readonly Label status, activity, editorTitle, explanation, hint, offset, keyLabel;
         readonly TextBox name, body, target;
-        readonly Button toggle, key, test, delete, update;
+        readonly Button key, test, delete;
+        readonly MacroSwitch toggle;
+        readonly AlarmPanel alarms;
+        readonly UpdateButton update;
+        bool checkingUpdates, requestedUpdateResult;
         readonly Panel messages, destination;
         Shortcut draft;
         int selected = -1;
@@ -41,14 +45,32 @@ namespace PainelAtalhos
 
             Theme.Label(this, "DarkMacro", 92, 19, 186, 39, size: 23, bold: true);
             Theme.Label(this, version, 279, 28, 85, 30, Theme.Muted, bold: true);
-            Theme.Label(this, "Gerencie mensagens e macros do Windows.", 94, 57, 309, 24, Theme.Muted);
-            activity = Theme.Label(this, "", 614, 32, 124, 32);
+            activity = Theme.Label(this, "", 713, 48, 124, 32);
             activity.TextAlign = ContentAlignment.MiddleRight;
-            toggle = Theme.Button(this, "", 750, 29, 164, 40, Toggle);
-            update = Theme.Button(this, "Ver atualizações", 413, 29, 192, 40, () => CheckUpdates(true));
+            toggle = Theme.Add(this, new MacroSwitch(), 851, 50, 62, 28);
+            toggle.Click += delegate { Toggle(); };
+            update = Theme.Add(this, new UpdateButton(), 876, 566, 38, 38);
+            update.Click += delegate { CheckUpdates(true); };
 
             var left = Theme.Add(this, new Card(), 24, 102, 298, 456);
             var right = Theme.Add(this, new Card(), 342, 102, 572, 456);
+            alarms = Theme.Add(this, new AlarmPanel(), 24, 102, 890, 456);
+            alarms.Visible = false;
+            Button macrosTab = null, alarmTab = null;
+            Action<bool> switchTab = showAlarms => {
+                left.Visible = right.Visible = !showAlarms;
+                alarms.Visible = showAlarms;
+                macrosTab.Enabled = showAlarms;
+                alarmTab.Enabled = !showAlarms;
+            };
+            macrosTab = Theme.Button(this, "Macros", 94, 62, 90, 30, () => switchTab(false));
+            alarmTab = Theme.Button(this, "Alarme", 190, 62, 90, 30, () => switchTab(true));
+            switchTab(false);
+            alarms.AlarmRaised += delegate {
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                switchTab(true);
+                Activate();
+            };
             Theme.Label(left, "Minhas macros", 20, 19, 250, 30, size: 12, bold: true);
             Theme.Add(left, list, 16, 64, 266, 319);
             list.SelectedIndexChanged += delegate { if (!syncing && list.SelectedIndex >= 0) LoadRow(list.SelectedIndex); };
@@ -108,40 +130,79 @@ namespace PainelAtalhos
                     "Macros desativadas. Você ainda pode editar e testar pelo painel.") : notice, notice.Length != 0);
             };
             Shown += delegate { CheckUpdates(false); };
+            Application.AddMessageFilter(this);
+        }
+
+        public bool PreFilterMessage(ref Message message)
+        {
+            if (message.Msg == 0x201 || message.Msg == 0x204 || message.Msg == 0xA1)
+            {
+                var clicked = Control.FromChildHandle(message.HWnd);
+                if (!alarms.IsScheduleInput(clicked)) alarms.ReleaseScheduleFocus();
+            }
+            return false;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Application.RemoveMessageFilter(this);
+            base.Dispose(disposing);
         }
 
         async void CheckUpdates(bool manual)
         {
             if (!update.Enabled) return;
-            update.Enabled = false;
-            update.Text = "Verificando…";
-            string caption = "Ver atualizações";
+            requestedUpdateResult |= manual;
+            if (checkingUpdates) return;
+            checkingUpdates = true;
+            bool accepted = false;
+            string staged = null;
             try
             {
                 var installed = Version.Parse(Application.ProductVersion);
                 var latest = await Task.Run(() => Updates.Check(installed));
                 if (closing || IsDisposed) return;
+                update.SetAvailable(latest != null);
+                if (!requestedUpdateResult) return;
+                update.Enabled = false;
                 if (latest == null)
                 {
-                    if (manual) MessageBox.Show(this, "Seu DarkMacro v" + installed.ToString(3) + " está atualizado.",
+                    MessageBox.Show(this, "Seu DarkMacro v" + installed.ToString(3) + " está atualizado.",
                         "Atualizações", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
-                string version = latest.ToString(latest.Revision == 0 ? 3 : 4);
-                caption = "Atualizar para v" + version;
-                if (MessageBox.Show(this, "O DarkMacro v" + version + " está disponível. Quer baixar a nova versão?",
-                    "Atualização disponível", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                    Try(() => Native.Launch(Updates.Download));
+                string version = latest.Version.ToString(latest.Version.Revision == 0 ? 3 : 4);
+                if (MessageBox.Show(this, "Baixar e instalar o DarkMacro v" + version +
+                    " agora? O programa será reiniciado. Salve suas edições antes de continuar. A escala de alarmes desta sessão precisará ser colada novamente.",
+                    "Atualização disponível", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                accepted = true;
+                string targetPath = Application.ExecutablePath;
+                var id = Guid.NewGuid();
+                staged = Updates.Stage(targetPath, id);
+                update.SetProgress(0);
+                var progress = new Progress<int>(percent => {
+                    if (!closing && !IsDisposed && accepted) update.SetProgress(percent);
+                });
+                await Task.Run(() => Updates.Download(latest, staged, progress));
+                if (closing || IsDisposed) return;
+                Updates.StartInstaller(targetPath, id, latest);
+                staged = null;
+                Close();
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                if (manual && !closing && !IsDisposed)
-                    MessageBox.Show(this, "Não foi possível consultar o GitHub. Tente novamente em instantes.",
+                if (requestedUpdateResult && !closing && !IsDisposed)
+                    MessageBox.Show(this, (accepted ? "A atualização não foi instalada. " : "Não foi possível verificar as atualizações. ") + error.Message,
                         "Atualizações", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {
-                if (!closing && !IsDisposed) { update.Text = caption; update.Enabled = true; }
+                if (staged != null)
+                    try { File.Delete(staged); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                accepted = false;
+                requestedUpdateResult = checkingUpdates = false;
+                if (!closing && !IsDisposed) { update.SetProgress(-1); update.Enabled = true; }
             }
         }
 
@@ -250,7 +311,7 @@ namespace PainelAtalhos
         {
             activity.Text = settings.Active ? "Macros ativas" : "Macros pausadas";
             activity.ForeColor = settings.Active ? Theme.Mint : Theme.Muted;
-            toggle.Text = settings.Active ? "Desativar macros" : "Ativar macros";
+            toggle.SetActive(settings.Active);
         }
         void Toggle()
         {

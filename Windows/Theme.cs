@@ -101,7 +101,7 @@ namespace PainelAtalhos
         }
     }
 
-    internal sealed class Card : Panel
+    internal class Card : Panel
     {
         public Card() { BackColor = Theme.Card; DoubleBuffered = true; }
         protected override void OnPaint(PaintEventArgs e)
