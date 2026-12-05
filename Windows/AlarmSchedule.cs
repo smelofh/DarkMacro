@@ -6,7 +6,6 @@ namespace PainelAtalhos
 {
     internal sealed class AlarmSchedule
     {
-        static readonly int[] Breaks = { 10, 20, 10 };
         public readonly DateTime[] Punches;
         readonly bool[] handled = new bool[8];
 
@@ -19,8 +18,8 @@ namespace PainelAtalhos
         public static AlarmSchedule Parse(string text, DateTime now)
         {
             var matches = Regex.Matches(text, @"(?<![\d:])(\d{1,2})[:hH](\d{2})(?![\d:])");
-            if (matches.Count != 5 && matches.Count != 8)
-                throw new FormatException("Cole as oito batidas ou a entrada seguida das quatro saídas, em HH:mm.");
+            if (matches.Count != 8)
+                throw new FormatException("Cole os 8 horários da folha de ponto em ordem, no formato HH:mm.");
             var times = new List<DateTime>();
             DateTime day = now.Date;
             foreach (Match match in matches)
@@ -36,12 +35,7 @@ namespace PainelAtalhos
                 if (times.Count > 0 && (stamp <= times[times.Count - 1] || stamp >= times[0].AddDays(1)))
                     throw new FormatException("Confira a ordem das batidas da jornada.");
                 times.Add(stamp);
-                if (matches.Count == 5 && (times.Count == 2 || times.Count == 4 || times.Count == 6))
-                    times.Add(stamp.AddMinutes(Breaks[times.Count / 2 - 1]));
             }
-            for (int i = 0; i < 3; i++)
-                if (times[2*i+2] - times[2*i+1] != TimeSpan.FromMinutes(Breaks[i]))
-                    throw new FormatException("Confira as pausas. As durações esperadas são 10, 20 e 10 minutos.");
             if (times[7].Date > now.Date && now <= times[7].AddDays(-1))
                 for (int i = 0; i < 8; i++) times[i] = times[i].AddDays(-1);
             return new AlarmSchedule(times.ToArray(), now);
@@ -73,11 +67,13 @@ namespace PainelAtalhos
         public static void Verify()
         {
             DateTime day = new DateTime(2026, 12, 5);
-            var shortInput = Parse("08:00 10:00 12:00 14:00 16:00", day);
+            var longShift = Parse("08:00 10:00 10:10 12:00 13:00 14:00 14:10 16:20", day);
+            var customShift = Parse("08:00 10:00 10:10 12:00 13:15 14:00 14:10 16:20", day);
+            if (longShift.Punches[4] != day.AddHours(13) || customShift.AlertTime(4) != day.AddHours(13).AddMinutes(12))
+                throw new Exception("Falha nos horários da jornada com lanche estendido.");
             var full = Parse("08:00 10:00\n10:10 12:00\n12:20 14:00\n14:10 16:00", day);
             for (int i = 0; i < 8; i++)
             {
-                if (shortInput.Punches[i] != full.Punches[i]) throw new Exception("Falha ao calcular os retornos.");
                 DateTime due = full.Punches[i].AddMinutes(i % 2 == 0 ? -3 : -5);
                 if (new List<int>(full.TakeDue(due.AddSeconds(-1))).Count != 0)
                     throw new Exception("Alarme antecipado.");
@@ -96,7 +92,7 @@ namespace PainelAtalhos
                     throw new Exception("Falha no horário do aviso da escala.");
             }
             if (example.NextAlarm() != -1 ||
-                Parse("21:00 23:55 01:00 03:00 05:00", day.AddHours(2)).Punches[2] != day.AddMinutes(5))
+                Parse("21:00 23:55 00:05 01:00 01:20 03:00 03:10 05:00", day.AddHours(2)).Punches[2] != day.AddMinutes(5))
                 throw new Exception("Falha na contagem das pausas.");
         }
     }

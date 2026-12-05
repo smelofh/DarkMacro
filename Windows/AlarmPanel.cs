@@ -14,6 +14,7 @@ namespace PainelAtalhos
     {
         readonly Label feedback;
         readonly Label[] punches = new Label[8];
+        readonly Label[] completedBreaks = new Label[3];
         readonly Label clock, caption;
         readonly Label currentTime, currentDate, clockWarning;
         readonly Button syncWindows;
@@ -30,7 +31,7 @@ namespace PainelAtalhos
         readonly SoundPlayer player;
         readonly TextBox input;
         public event Action AlarmRaised;
-        const string Guide = "Cole as 8 batidas em ordem ou a entrada e as 4 saídas. Use horários como 08:30.";
+        const string Guide = "Cole os 8 horários na ordem da folha de ponto, da entrada à saída.";
 
         public AlarmPanel()
         {
@@ -47,15 +48,22 @@ namespace PainelAtalhos
             Theme.Label(this, "Horários do Workspace", 24, 55, 350, 23, bold: true);
             input = Theme.Edit(this, "Horários do Workspace", 24, 83, 842, 75, true);
             feedback = Theme.Label(this, Guide, 24, 160, 842, 30, Theme.Muted);
-            Theme.Label(this, "Entrada / retorno", 154, 207, 140, 26, Theme.Muted);
-            Theme.Label(this, "Saída", 339, 207, 100, 26, Theme.Muted);
+            Theme.Label(this, "Entrada / retorno", 154, 207, 100, 26, Theme.Muted).TextAlign = ContentAlignment.MiddleCenter;
+            Theme.Label(this, "Saída", 339, 207, 100, 26, Theme.Muted).TextAlign = ContentAlignment.MiddleCenter;
             for (int row = 0; row < 4; row++)
             {
                 int y = 240 + row * 40;
                 Theme.Label(this, "Período " + (row + 1), 24, y, 115, 32, Theme.Muted);
-                punches[2*row] = Theme.Label(this, "—", 154, y, 100, 32, size: 14, bold: true);
-                Theme.Label(this, "—", 275, y, 40, 32, Theme.Muted);
-                punches[2*row+1] = Theme.Label(this, "—", 339, y, 100, 32, size: 14, bold: true);
+                Theme.Label(this, "—", 277, y, 40, 32, Theme.Muted).TextAlign = ContentAlignment.MiddleCenter;
+                for (int column = 0; column < 2; column++)
+                {
+                    int index = 2 * row + column;
+                    int x = 154 + 185 * column;
+                    punches[index] = Theme.Label(this, "—", x + 10, y, 80, 32, size: 14, bold: true);
+                    punches[index].TextAlign = ContentAlignment.MiddleCenter;
+                }
+                if (row > 0)
+                    completedBreaks[row - 1] = Theme.Label(this, "", 449, y, 122, 32, Theme.Mint, 8);
             }
             Theme.Label(this, "Saídas com aviso de 5 min · Retornos com aviso de 3 min", 24, 409, 500, 24, Theme.Muted);
             var ring = Theme.Add(this, new Panel { BackColor = Theme.Card }, 575, 193, 230, 230);
@@ -68,7 +76,13 @@ namespace PainelAtalhos
             caption = Theme.Label(ring, "Próxima pausa", 22, 135, 186, 26, Theme.Muted);
             clock.TextAlign = caption.TextAlign = ContentAlignment.MiddleCenter;
 
-            input.TextChanged += delegate {
+            input.TextChanged += delegate { LoadSchedule(); };
+            timer.Tick += delegate { Tick(); };
+            timer.Start();
+        }
+
+        void LoadSchedule()
+        {
                 pending.Clear();
                 schedule = null;
                 feedback.Text = Guide;
@@ -82,18 +96,22 @@ namespace PainelAtalhos
                     }
                     catch (FormatException error) { feedback.Text = error.Message; feedback.ForeColor = Theme.Error; }
                 }
-                for (int i = 0; i < 8; i++)
-                    punches[i].Text = schedule == null ? "—" : schedule.Punches[i].ToString("HH:mm");
                 Tick();
-            };
-            timer.Tick += delegate { Tick(); };
-            timer.Start();
         }
 
         void Tick()
         {
             if ((Visible || schedule != null) && syncTimer.Elapsed >= nextSync) SyncClock();
             DateTime now = AlarmNow;
+            for (int i = 0; i < punches.Length; i++)
+            {
+                bool elapsed = schedule != null && now >= schedule.Punches[i];
+                punches[i].Text = schedule == null ? "—" : schedule.Punches[i].ToString("HH:mm");
+                punches[i].ForeColor = elapsed ? Theme.Mint : Theme.Text;
+            }
+            for (int i = 0; i < completedBreaks.Length; i++)
+                completedBreaks[i].Text = schedule != null && now >= schedule.Punches[2 * (i + 1)] ?
+                    BreakNames[i] + (i == 1 ? " encerrado" : " encerrada") : "";
             currentTime.Text = now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             currentDate.Text = now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
             bool outOfSync = NtpClock.WindowsClockDiffers(UtcReference);
@@ -143,12 +161,19 @@ namespace PainelAtalhos
 
         public bool IsScheduleInput(Control control) { return control == input || control == input.Parent; }
 
+        static readonly string[] BreakNames = { "Pausa 1", "Lanche", "Pausa 2" };
+
+        static string AlarmTitle(int index)
+        {
+            if (index == 7) return "Saída final";
+            return BreakNames[(index - 1) / 2] + (index % 2 == 0 ? " · Fim / retorno" : " · Início");
+        }
+
         void ShowAlarm(int index)
         {
             if (AlarmRaised != null) AlarmRaised();
             input.ReadOnly = true;
-            string action = index == 7 ? "Saída final" : index % 2 == 0 ?
-                "Retorno da pausa " + index / 2 : "Saída para a pausa " + (index + 1) / 2;
+            string action = AlarmTitle(index);
             alert = new Form { Text = "DarkMacro · Alarme", ClientSize = new Size(360, 150),
                 FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.CenterScreen,
                 BackColor = Theme.Canvas, TopMost = true, ControlBox = false, Font = Font };
