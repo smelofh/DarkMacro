@@ -1,30 +1,40 @@
 # DarkMacro
 
-**Macros de texto para Windows, prontas em uma tecla.**
+O DarkMacro é um aplicativo portátil para Windows que ajuda em duas partes da rotina de atendimento: responder com mensagens que você usa sempre e lembrar os horários da folha de ponto.
 
-Use o DarkMacro para colar mensagens frequentes e enviar um texto selecionado para outra janela. O painel escuro permite editar e testar cada macro antes de usá-la no atendimento.
+[Baixar DarkMacro.exe](https://github.com/smelofh/DarkMacro/releases/latest/download/DarkMacro.exe) · [Ver as novidades](https://github.com/smelofh/DarkMacro/releases/latest)
 
-## Baixar e começar
+## Macros para o atendimento
 
-1. Baixe o `DarkMacro.exe` na [versão mais recente](https://github.com/smelofh/DarkMacro/releases/latest) e execute-o no Windows. O aplicativo é portátil e funciona sem AutoHotkey.
-2. Em **Minhas macros**, escolha uma macro, edite o texto ou a tecla, e clique em **Salvar alterações**.
-3. Clique em **Ativar macros** se estiverem pausadas. Você pode pausá-las pelo mesmo botão. Fechar o painel encerra o programa e libera as teclas.
+Abra o executável e use o interruptor verde no canto superior direito para ativar as macros. Em **Minhas macros**, você pode editar as mensagens e escolher outras teclas. Clique em **Salvar alterações** para aplicar.
 
-| Tecla inicial | Macro | Como usar |
-| --- | --- | --- |
-| **F2** | Saudação | Copie o nome, volte ao campo de atendimento e pressione F2. A saudação se adapta à hora do dia. |
-| **F3** | Despedida | Posicione o cursor onde quer colar a mensagem e pressione F3. |
-| **F4** | Enviar seleção | Abra a janela de destino, selecione o texto na janela de origem e pressione F4. Use **Testar posição** e as setas no painel para ajustar onde o programa clica antes de colar e enviar. |
+| Tecla inicial | O que faz |
+| --- | --- |
+| **F2** | Cola uma saudação que se adapta à hora do dia. Copie o nome da pessoa antes de usar. |
+| **F3** | Cola a mensagem de despedida no campo em que você está digitando. |
+| **F4** | Envia o texto selecionado para uma janela que você deixou aberta. Ajuste o título da janela e confira o clique com **Testar posição**. |
 
-## Configurações e atualizações
+## Alarmes da jornada
 
-- A partir da **v2.1.6**, as configurações são gravadas em `darksave.dmacro`. O arquivo tem um ícone próprio no Explorador depois que o DarkMacro é aberto.
-- Para levar suas macros a outro computador, copie o executável com o `darksave.dmacro` na mesma pasta. Se a pasta não aceitar gravação, o DarkMacro usa `%LOCALAPPDATA%\DarkMacro`.
-- Ao atualizar de uma versão anterior, o DarkMacro importa o arquivo de configuração antigo e mantém esse arquivo como cópia.
-- O DarkMacro consulta as versões ao abrir e pelo botão circular com seta. O selo vermelho **1** indica uma atualização disponível. A partir da **v2.2.0**, ao confirmar, o painel baixa o executável da release, confere seu SHA-256 e sua versão, instala e reinicia o aplicativo. A pasta do executável precisa permitir gravação. As macros salvas em `darksave.dmacro` são preservadas.
+Na aba **Alarme**, cole os **oito horários** de uma linha da folha de ponto, da entrada à saída. A ordem é entrada, início e retorno da **Pausa 1**, início e retorno do **Lanche**, início e retorno da **Pausa 2** e saída final. O painel usa os horários colados mesmo quando a duração do lanche muda.
 
-## Compilar no Windows
+- **Saídas:** o alarme toca 5 minutos antes, inclusive na saída final.
+- **Retornos:** o alarme toca 3 minutos antes. A primeira entrada fica em silêncio.
+- O círculo conta até o próximo aviso. Quando o alarme tocar, clique em **Dei standby** no aviso para silenciá-lo.
+- Os horários já passados ficam verdes na tabela. Essa indicação acompanha a escala programada.
 
-Na pasta do projeto, execute `.\Compilar.ps1` no PowerShell. O script usa o compilador C# do .NET Framework, verifica o resultado e gera `DarkMacro.exe`.
+O relógio e os alarmes seguem o horário de Brasília. O DarkMacro consulta o servidor `pool.ntp.br` e, se ele estiver indisponível, usa o relógio do computador convertido para Brasília. Mantenha o aplicativo aberto ou minimizado para receber os avisos.
+
+## Dados salvos e atualizações
+
+Suas macros ficam no arquivo `darksave.dmacro`, normalmente ao lado do executável. Se a pasta estiver protegida contra gravação, o DarkMacro usa `%LOCALAPPDATA%\DarkMacro`. Para levar as macros a outro computador, copie o arquivo de dados junto com o executável.
+
+Use a **seta no rodapé** para verificar se há uma versão nova. A partir da v2.2.0, ao confirmar, o DarkMacro baixa e verifica o executável, instala na mesma pasta e reinicia com as macros salvas. Depois de reiniciar, cole novamente os horários da jornada.
+
+## Código-fonte e licença
+
+Para compilar no Windows, execute `.\Compilar.ps1 -Saida .\DarkMacro.exe` no PowerShell. O script usa o compilador C# do .NET Framework e verifica o executável gerado.
+
+O código-fonte do DarkMacro é distribuído sob a [GNU GPL v3.0](LICENSE). O áudio do despertador está disponível sob [CC0 1.0](https://slapalert.com/sounds/alarm-clock).
 
 Feito com amor por [Sergio Melo](https://www.instagram.com/s.melofh/) ❤️
