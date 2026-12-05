@@ -21,7 +21,7 @@ Use o DarkMacro para colar mensagens frequentes e enviar um texto selecionado pa
 - A partir da **v2.1.6**, as configurações são gravadas em `darksave.dmacro`. O arquivo tem um ícone próprio no Explorador depois que o DarkMacro é aberto.
 - Para levar suas macros a outro computador, copie o executável com o `darksave.dmacro` na mesma pasta. Se a pasta não aceitar gravação, o DarkMacro usa `%LOCALAPPDATA%\DarkMacro`.
 - Ao atualizar de uma versão anterior, o DarkMacro importa o arquivo de configuração antigo e mantém esse arquivo como cópia.
-- A partir da **v2.1.5**, quando uma versão estável mais recente é publicada, o painel mostra um botão para abrir a página de download.
+- O DarkMacro consulta o GitHub ao abrir. A partir da **v2.1.7**, clique em **Ver atualizações** para consultar novamente e ver o resultado no painel. Se houver uma versão nova, confirme no aviso para abrir o download do executável.
 
 ## Compilar no Windows
 

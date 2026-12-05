@@ -15,7 +15,7 @@ namespace PainelAtalhos
         readonly ShortcutList list = new ShortcutList();
         readonly Label status, activity, editorTitle, explanation, hint, offset, keyLabel;
         readonly TextBox name, body, target;
-        readonly Button toggle, key, test, delete;
+        readonly Button toggle, key, test, delete, update;
         readonly Panel messages, destination;
         Shortcut draft;
         int selected = -1;
@@ -41,12 +41,11 @@ namespace PainelAtalhos
 
             Theme.Label(this, "DarkMacro", 92, 19, 186, 39, size: 23, bold: true);
             Theme.Label(this, version, 279, 28, 85, 30, Theme.Muted, bold: true);
-            Theme.Label(this, "Gerencie mensagens e macros do Windows.", 94, 57, 490, 24, Theme.Muted);
+            Theme.Label(this, "Gerencie mensagens e macros do Windows.", 94, 57, 309, 24, Theme.Muted);
             activity = Theme.Label(this, "", 614, 32, 124, 32);
             activity.TextAlign = ContentAlignment.MiddleRight;
             toggle = Theme.Button(this, "", 750, 29, 164, 40, Toggle);
-            var update = Theme.Button(this, "", 413, 29, 192, 40, () => Try(() => Native.Launch(Updates.Page)));
-            update.Visible = false;
+            update = Theme.Button(this, "Ver atualizações", 413, 29, 192, 40, () => CheckUpdates(true));
 
             var left = Theme.Add(this, new Card(), 24, 102, 298, 456);
             var right = Theme.Add(this, new Card(), 342, 102, 572, 456);
@@ -108,19 +107,42 @@ namespace PainelAtalhos
                 Report(notice.Length == 0 ? (this.settings.Active ? "Pressione uma tecla configurada para testar sua macro." :
                     "Macros desativadas. Você ainda pode editar e testar pelo painel.") : notice, notice.Length != 0);
             };
-            Shown += async delegate
+            Shown += delegate { CheckUpdates(false); };
+        }
+
+        async void CheckUpdates(bool manual)
+        {
+            if (!update.Enabled) return;
+            update.Enabled = false;
+            update.Text = "Verificando…";
+            string caption = "Ver atualizações";
+            try
             {
-                Version latest;
                 var installed = Version.Parse(Application.ProductVersion);
-                try { latest = await Task.Run(() => Updates.Check(installed)); }
-                catch (System.Net.WebException) { return; }
-                catch (IOException) { return; }
-                catch (ArgumentException) { return; }
-                catch (InvalidOperationException) { return; }
-                if (closing || IsDisposed || latest == null) return;
-                update.Text = "Atualizar para v" + latest.ToString(latest.Revision == 0 ? 3 : 4);
-                update.Visible = true;
-            };
+                var latest = await Task.Run(() => Updates.Check(installed));
+                if (closing || IsDisposed) return;
+                if (latest == null)
+                {
+                    if (manual) MessageBox.Show(this, "Seu DarkMacro v" + installed.ToString(3) + " está atualizado.",
+                        "Atualizações", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                string version = latest.ToString(latest.Revision == 0 ? 3 : 4);
+                caption = "Atualizar para v" + version;
+                if (MessageBox.Show(this, "O DarkMacro v" + version + " está disponível. Quer baixar a nova versão?",
+                    "Atualização disponível", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    Try(() => Native.Launch(Updates.Download));
+            }
+            catch (Exception)
+            {
+                if (manual && !closing && !IsDisposed)
+                    MessageBox.Show(this, "Não foi possível consultar o GitHub. Tente novamente em instantes.",
+                        "Atualizações", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (!closing && !IsDisposed) { update.Text = caption; update.Enabled = true; }
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
