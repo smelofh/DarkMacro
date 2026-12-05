@@ -121,12 +121,16 @@ namespace PainelAtalhos
 
     internal sealed class SettingsStore
     {
-        readonly string portable, local;
+        internal const string FileExtension = ".dmacro";
+        internal const string FileName = "darksave" + FileExtension;
+        readonly string portable, local, legacyPortable, legacyLocal;
         string writePath;
         public SettingsStore(string folder, string localFolder)
         {
-            portable = Path.Combine(folder, "PainelAtalhos.tsv");
-            local = Path.Combine(localFolder, "PainelAtalhos", "atalhos.tsv");
+            portable = Path.Combine(folder, FileName);
+            local = Path.Combine(localFolder, "DarkMacro", FileName);
+            legacyPortable = Path.Combine(folder, "PainelAtalhos.tsv");
+            legacyLocal = Path.Combine(localFolder, "PainelAtalhos", "atalhos.tsv");
             writePath = portable;
             var probe = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
             try
@@ -143,8 +147,8 @@ namespace PainelAtalhos
         {
             notice = "";
             var otherPath = writePath == portable ? local : portable;
-            var source = File.Exists(writePath) ? writePath : otherPath;
-            if (!File.Exists(source)) return Settings.Defaults();
+            var source = new[] { writePath, otherPath, legacyPortable, legacyLocal }.FirstOrDefault(File.Exists);
+            if (source == null) return Settings.Defaults();
             Settings result;
             try { result = Read(source); }
             catch (Exception error)
@@ -152,10 +156,10 @@ namespace PainelAtalhos
                 notice = "Configuração inválida. Exibindo os padrões. " + error.Message;
                 return Settings.Defaults();
             }
-            if (source == local && writePath == portable)
+            if (source != writePath)
             {
                 try { Save(result); }
-                catch (Exception error) { notice = "Configuração carregada. A cópia portátil falhou. " + error.Message; }
+                catch (Exception error) { notice = "Configuração carregada. Não foi possível criar " + FileName + ". " + error.Message; }
             }
             return result;
         }

@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("DarkMacro")]
 [assembly: AssemblyProduct("DarkMacro")]
-[assembly: AssemblyVersion("2.1.5.0")]
-[assembly: AssemblyFileVersion("2.1.5.0")]
+[assembly: AssemblyVersion("2.1.6.0")]
+[assembly: AssemblyFileVersion("2.1.6.0")]
 
 namespace PainelAtalhos
 {
@@ -33,9 +33,11 @@ namespace PainelAtalhos
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);
                     Environment.CurrentDirectory = folder;
-                    var store = new SettingsStore(folder, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+                    var localFolder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                    var store = new SettingsStore(folder, localFolder);
                     string notice;
                     var settings = store.Load(out notice);
+                    SaveFileIcon.Register(localFolder);
                     using (var window = new PanelWindow(store, settings, notice)) Application.Run(window);
                     return 0;
                 }
@@ -50,8 +52,14 @@ namespace PainelAtalhos
         static int Verify(string report)
         {
             var folder = Path.Combine(Path.GetTempPath(), "PainelAtalhos-" + Guid.NewGuid().ToString("N"));
+            var legacy = Path.Combine(folder, "PainelAtalhos.tsv");
+            var configuration = Path.Combine(folder, SettingsStore.FileName);
             try
             {
+                using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("DarkSave.ico"))
+                using (var icon = new System.Drawing.Icon(resource, 32, 32))
+                    if (icon.Width != 32 || icon.Height != 32)
+                        throw new InvalidOperationException("Ícone do arquivo de configuração inválido.");
                 var installed = new Version(2, 1, 5, 0);
                 if (Updates.NewerVersion("{\"tag_name\":\"v2.1.5\"}", installed) != null ||
                     Updates.NewerVersion("{\"tag_name\":\"v2.1.4\"}", installed) != null ||
@@ -66,9 +74,12 @@ namespace PainelAtalhos
                 settings.Validate();
                 var store = new SettingsStore(folder, folder);
                 store.Save(new Settings(settings.Entries, false));
+                File.Move(configuration, legacy);
+                var original = File.ReadAllBytes(legacy);
                 string notice;
                 var restored = store.Load(out notice);
-                if (notice != "" || restored.Active || restored.Entries[1].Expand("", 9) != "Linha 1\r\n\r\nLinha 2, com acento e %.\r\n\r\nLinha 3" ||
+                if (!File.Exists(configuration) || !System.Linq.Enumerable.SequenceEqual(original, File.ReadAllBytes(legacy)) ||
+                    notice != "" || restored.Active || restored.Entries[1].Expand("", 9) != "Linha 1\r\n\r\nLinha 2, com acento e %.\r\n\r\nLinha 3" ||
                     restored.Entries[2].X != -40 || restored.Entries[2].Name != "Enviar seleção ao Destino local" ||
                     !restored.Entries[0].Expand("  SERGIO  ", 9).StartsWith("Bom dia, Sergio!"))
                     throw new InvalidOperationException("Falha na configuração ou na saudação.");
@@ -82,8 +93,8 @@ namespace PainelAtalhos
             catch (Exception error) { File.WriteAllText(report, error.Message, Encoding.UTF8); return 1; }
             finally
             {
-                string configuration = Path.Combine(folder, "PainelAtalhos.tsv");
                 if (File.Exists(configuration)) File.Delete(configuration);
+                if (File.Exists(legacy)) File.Delete(legacy);
                 if (Directory.Exists(folder)) Directory.Delete(folder);
             }
         }
