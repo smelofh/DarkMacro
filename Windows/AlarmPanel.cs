@@ -23,7 +23,7 @@ namespace PainelAtalhos
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
         internal DateTime AlarmNow { get { return NtpClock.BrasiliaTime(UtcReference); } }
-        readonly Timer timer = new Timer { Interval = 500 };
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
         AlarmSchedule schedule;
         Form alert;
         readonly Queue<int> pending = new Queue<int>();
@@ -173,8 +173,11 @@ namespace PainelAtalhos
         async void SyncClock()
         {
             nextSync = TimeSpan.MaxValue;
-            networkClock = await Task.Run(() => NtpClock.Query());
-            nextSync = syncTimer.Elapsed.Add(TimeSpan.FromMinutes(networkClock == null ? 2 : 30));
+            NtpClock clock = null;
+            try { clock = await Task.Run(() => NtpClock.Query()); }
+            catch { }
+            networkClock = clock;
+            nextSync = syncTimer.Elapsed.Add(TimeSpan.FromMinutes(clock == null ? 2 : 30));
         }
 
         public async void SyncWindows(Button syncWindows)
@@ -193,6 +196,10 @@ namespace PainelAtalhos
             {
                 if (!IsDisposed && error.NativeErrorCode != 1223)
                     Dialogs.Notice(FindForm(), "Sincronizar hora", error.Message);
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed) Dialogs.Notice(FindForm(), "Sincronizar hora", error.Message);
             }
             finally { if (!IsDisposed) syncWindows.Enabled = true; }
         }

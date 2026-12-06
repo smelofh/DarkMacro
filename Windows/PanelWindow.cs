@@ -27,7 +27,7 @@ namespace PainelAtalhos
         bool syncing, busy, closing, installing;
         Form preview;
         Action saveAttendant;
-        readonly Timer greetingTimer = new Timer { Interval = 1000 };
+        readonly System.Windows.Forms.Timer greetingTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         enum Section { Macros, Alarms }
 
         public PanelWindow(SettingsStore store, Settings settings, string notice)
@@ -271,11 +271,11 @@ namespace PainelAtalhos
             if (checkingUpdates) return;
             checkingUpdates = true;
             bool accepted = false;
-            string staged = null;
+            string? staged = null;
             try
             {
                 var installed = typeof(PanelWindow).Assembly.GetName().Version;
-                var latest = await Task.Run(() => Updates.Check(installed));
+                var latest = await Updates.CheckAsync(installed);
                 if (closing || IsDisposed) return;
                 update.SetAvailable(latest != null);
                 if (!requestedUpdateResult) return;
@@ -297,7 +297,7 @@ namespace PainelAtalhos
                 var progress = new Progress<int>(percent => {
                     if (!closing && !IsDisposed && accepted) update.SetProgress(percent);
                 });
-                await Task.Run(() => Updates.Download(latest, staged, progress));
+                await Updates.DownloadAsync(latest, staged, progress);
                 if (closing || IsDisposed) return;
                 if (!ConfirmDraft()) return;
                 Updates.StartInstaller(targetPath, id, latest);
