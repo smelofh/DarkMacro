@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("DarkMacro")]
 [assembly: AssemblyProduct("DarkMacro")]
-[assembly: AssemblyVersion("2.2.1.0")]
-[assembly: AssemblyFileVersion("2.2.1.0")]
+[assembly: AssemblyVersion("3.0.1.0")]
+[assembly: AssemblyFileVersion("3.0.1.0")]
 
 namespace PainelAtalhos
 {
@@ -39,8 +39,29 @@ namespace PainelAtalhos
                     var store = new SettingsStore(folder, localFolder);
                     string notice;
                     var settings = store.Load(out notice);
+                    License license = null;
+                    string licenseError = "";
+                    using (var device = new DeviceLicense(Path.Combine(localFolder, "DarkMacro", "dispositivo.dat")))
+                    {
+                        if (!String.IsNullOrEmpty(store.LicenseCode))
+                        {
+                            try { license = device.Activate(store.LicenseCode, DateTime.UtcNow); }
+                            catch (FormatException error) { licenseError = error.Message; }
+                        }
+                        if (license == null)
+                        {
+                            using (var activation = new LicenseWindow(device, licenseError, token => {
+                                store.LicenseCode = token;
+                                store.Save(settings);
+                            }))
+                            {
+                                if (activation.ShowDialog() != DialogResult.OK) return 0;
+                                license = activation.ActiveLicense;
+                            }
+                        }
+                    }
                     SaveFileIcon.Register(localFolder);
-                    using (var window = new PanelWindow(store, settings, notice)) Application.Run(window);
+                    using (var window = new PanelWindow(store, settings, notice, license)) Application.Run(window);
                     return 0;
                 }
                 catch (Exception error)
@@ -90,6 +111,17 @@ namespace PainelAtalhos
                 bool rejected = false;
                 try { restored.Validate(); } catch (InvalidDataException) { rejected = true; }
                 if (!rejected) throw new InvalidOperationException("Tecla repetida não detectada.");
+                var edited = Settings.Defaults();
+                var destination = edited.Entries[2];
+                destination.Name = "Enviar seleção";
+                destination.CustomName = true;
+                destination.SendEnter = false;
+                edited.Entries[1].Body = "{saudacao}, {nome}! Aqui é {atendente}.";
+                store.Save(new Settings(edited.Entries, false, "Sergio"));
+                var saved = store.Load(out notice);
+                if (notice != "" || saved.Entries[2].Name != "Enviar seleção" || saved.Entries[2].SendEnter ||
+                    saved.Entries[1].Expand("maria", 9, saved.Attendant) != "Bom dia, Maria! Aqui é Sergio.")
+                    throw new InvalidOperationException("Falha ao salvar as opções do editor de macros.");
                 File.WriteAllText(report, "OK\n", Encoding.UTF8);
                 return 0;
             }
