@@ -28,7 +28,7 @@ namespace PainelAtalhos
         AlarmSchedule schedule;
         bool updatingInput;
         Form alert;
-        readonly Queue<int> pending = new Queue<int>();
+        readonly Queue<AlarmSchedule.AlarmEvent> pending = new Queue<AlarmSchedule.AlarmEvent>();
         readonly Stream sound = typeof(AlarmPanel).Assembly.GetManifestResourceStream("AlarmClock.wav");
         readonly SoundPlayer player;
         readonly TextBox input;
@@ -36,7 +36,7 @@ namespace PainelAtalhos
         public event Action AlarmRaised;
         public event Action<string> CountdownChanged;
         public bool RequiresSync { get; private set; }
-        const string Guide = "Cole os 8 horários na ordem da folha de ponto, da entrada à saída.";
+        const string Guide = "Cole os horários da folha de ponto; o DarkMacro limpa e deixa só as 8 batidas.";
 
         public AlarmPanel()
         {
@@ -144,14 +144,21 @@ namespace PainelAtalhos
             clockWarning.Visible = outOfSync;
             feedback.Visible = !outOfSync;
             if (!outOfSync && schedule != null)
-                foreach (int index in schedule.TakeDue(now)) pending.Enqueue(index);
-            if (!outOfSync && alert == null && pending.Count > 0) ShowAlarm(pending.Dequeue());
-            int next = schedule == null ? -1 : schedule.NextAlarm();
-            float progress = alert == null ? 0f : 1f;
-            if (!outOfSync && alert == null && next >= 0)
+                foreach (var alarm in schedule.TakeDue(now)) pending.Enqueue(alarm);
+            if (!outOfSync && alert == null)
             {
-                DateTime end = schedule.AlertTime(next);
-                DateTime start = next == 0 ? end.AddMinutes(-5) : schedule.Punches[0];
+                while (pending.Count > 0)
+                {
+                    var alarm = pending.Dequeue();
+                    if (schedule != null && now < schedule.Punches[alarm.Index]) { ShowAlarm(alarm); break; }
+                }
+            }
+            AlarmSchedule.AlarmEvent? next = schedule == null ? (AlarmSchedule.AlarmEvent?)null : schedule.NextEvent();
+            float progress = alert == null ? 0f : 1f;
+            if (!outOfSync && alert == null && next.HasValue)
+            {
+                DateTime end = next.Value.Time;
+                DateTime start = next.Value.Index == 0 ? end.AddMinutes(-5) : schedule.Punches[0];
                 for (int i = 1; i < punches.Length; i++)
                 {
                     DateTime previous = schedule.AlertTime(i);
@@ -165,15 +172,15 @@ namespace PainelAtalhos
                 ringProgress = progress;
                 clock.Parent.Invalidate();
             }
-            clock.Text = outOfSync || next < 0 ? "--:--:--" :
-                TimeSpan.FromSeconds(Math.Ceiling((schedule.AlertTime(next) - now).TotalSeconds)).ToString(@"hh\:mm\:ss");
-            caption.Text = schedule == null ? "Próximo aviso" : next < 0 ? "Avisos concluídos" :
-                "Próximo aviso às " + schedule.AlertTime(next).ToString("HH:mm");
+            clock.Text = outOfSync || !next.HasValue ? "--:--:--" :
+                TimeSpan.FromSeconds(Math.Ceiling((next.Value.Time - now).TotalSeconds)).ToString(@"hh\:mm\:ss");
+            caption.Text = schedule == null ? "Próximo aviso" : !next.HasValue ? "Avisos concluídos" :
+                "Próximo aviso às " + next.Value.Time.ToString(next.Value.Reminder ? "HH:mm:ss" : "HH:mm");
             if (outOfSync) caption.Text = "Sincronização obrigatória";
             if (alert != null) { clock.Text = "00:00:00"; caption.Text = "Alarme tocando"; }
             if (CountdownChanged != null)
                 CountdownChanged(alert != null || outOfSync ? caption.Text :
-                    "Próximo alarme · " + (next < 0 ? "—" : clock.Text));
+                    "Próximo alarme · " + (!next.HasValue ? "—" : clock.Text));
         }
 
         async void SyncClock()
@@ -212,24 +219,27 @@ namespace PainelAtalhos
 
         static readonly string[] BreakNames = { "Pausa 1", "Lanche", "Pausa 2" };
 
-        static string AlarmTitle(int index)
+        static string AlarmTitle(int index, bool reminder)
         {
+            if (reminder) return "BATER O PONTO NO WORKSPACE";
             if (index == 0) return "Bater o ponto 5 minutos antes";
             if (index == 7) return "Saída final";
             return BreakNames[(index - 1) / 2] + (index % 2 == 0 ? " · Fim / retorno" : " · Início");
         }
 
-        void ShowAlarm(int index)
+        void ShowAlarm(AlarmSchedule.AlarmEvent alarm)
         {
             if (AlarmRaised != null) AlarmRaised();
+            int index = alarm.Index;
             input.ReadOnly = true;
             clear.Enabled = false;
-            string action = AlarmTitle(index);
+            string action = AlarmTitle(index, alarm.Reminder);
             alert = new Form { Text = "DarkMacro · Alarme", ClientSize = new Size(360, 150),
                 FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.CenterScreen,
                 BackColor = Theme.Canvas, TopMost = true, ControlBox = false, Font = Font };
-            Theme.Label(alert, action, 20, 12, 320, 40, size: 15, bold: true);
-            Theme.Label(alert, "Batida às " + schedule.Punches[index].ToString("HH:mm"), 20, 53, 320, 30, Theme.Accent, 12);
+            Theme.Label(alert, action, 20, 12, 320, 40, size: alarm.Reminder ? 13 : 15, bold: true);
+            Theme.Label(alert, "Batida às " + schedule.Punches[index].ToString("HH:mm") +
+                (alarm.Reminder ? " · faltam 15s" : ""), 20, 53, 320, 30, Theme.Accent, 12);
             var window = alert;
             Theme.Button(window, "Dei standby", 200, 98, 140, 34, window.Close, true);
             window.FormClosed += delegate {

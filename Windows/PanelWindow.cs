@@ -90,7 +90,7 @@ namespace PainelAtalhos
                 alarms.Visible = current == Section.Alarms;
                 updateSyncHeader();
                 section.Text = current == Section.Alarms ? "Alarmes da jornada" : "Suas macros";
-                subtitle.Text = current == Section.Alarms ? "Saídas avisam 5 min antes. Retornos, 3 min antes." :
+                subtitle.Text = current == Section.Alarms ? "Início de pausa/lanche e saída avisam 5 min e 15s antes. Retornos, 1min15s." :
                     "Respostas prontas a uma tecla de distância.";
                 macrosTab.MarkSelected(current == Section.Macros);
                 alarmTab.MarkSelected(current == Section.Alarms);
