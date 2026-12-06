@@ -47,11 +47,17 @@ namespace PainelAtalhos
         {
             var name = input.Trim(' ', '\t', '\r', '\n').ToLower(CultureInfo.CurrentCulture);
             if (name.Length > 0) name = char.ToUpper(name[0], CultureInfo.CurrentCulture) + name.Substring(1);
-            var greeting = hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
+            var greeting = GreetingForHour(hour);
             string message = Body ?? "";
             if (Kind == "greeting") message = MigrateGreeting(message);
             return Regex.Replace(message, @"\{(?:nome|saudação|saudacao|atendente|seu-nome)\}",
                 m => m.Value == "{nome}" ? name : m.Value == "{atendente}" || m.Value == "{seu-nome}" ? attendant : greeting);
+        }
+
+        internal static string GreetingForHour(int hour)
+        {
+            if (hour < 5 || hour >= 18) return "Boa noite";
+            return hour < 12 ? "Bom dia" : "Boa tarde";
         }
 
         public static Keys ParseKey(string key)
@@ -134,7 +140,6 @@ namespace PainelAtalhos
         internal const string FileName = "darksave" + FileExtension;
         readonly string portable, local, legacyPortable, legacyLocal;
         string writePath;
-        public string LicenseCode { get; set; }
         public SettingsStore(string folder, string localFolder)
         {
             portable = Path.Combine(folder, FileName);
@@ -160,13 +165,7 @@ namespace PainelAtalhos
             var source = new[] { writePath, otherPath, legacyPortable, legacyLocal }.FirstOrDefault(File.Exists);
             if (source == null) return Settings.Defaults();
             Settings result;
-            try
-            {
-                result = Read(source);
-                const string prefix = "licenca\t";
-                var line = File.ReadLines(source, Encoding.UTF8).FirstOrDefault(row => row.StartsWith(prefix, StringComparison.Ordinal));
-                LicenseCode = line == null ? null : line.Substring(prefix.Length);
-            }
+            try { result = Read(source); }
             catch (Exception error)
             {
                 notice = "Configuração inválida. Exibindo os padrões. " + error.Message;
@@ -238,7 +237,6 @@ namespace PainelAtalhos
                 using (var writer = new StreamWriter(temp, false, new UTF8Encoding(true)))
                 {
                     writer.WriteLine("PainelAtalhos v2\t" + (settings.Active ? "1" : "0"));
-                    if (!String.IsNullOrEmpty(LicenseCode)) writer.WriteLine("licenca\t" + LicenseCode);
                     if (settings.Attendant.Length > 0) writer.WriteLine("atendente\t" + Encode(settings.Attendant));
                     foreach (var item in settings.Entries)
                     {

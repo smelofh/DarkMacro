@@ -26,16 +26,14 @@ namespace PainelAtalhos
         int selected = -1;
         bool syncing, busy, closing, installing;
         Form preview;
-        readonly Timer licenseTimer = new Timer { Interval = 1000 };
-        readonly License license;
-        bool licenseExpired;
-        enum Section { Macros, Alarms, User }
+        Action saveAttendant;
+        readonly Timer greetingTimer = new Timer { Interval = 1000 };
+        enum Section { Macros, Alarms }
 
-        public PanelWindow(SettingsStore store, Settings settings, string notice, License license)
+        public PanelWindow(SettingsStore store, Settings settings, string notice)
         {
             this.store = store;
             this.settings = settings;
-            this.license = license;
             string version = "v" + typeof(PanelWindow).Assembly.GetName().Version.ToString(3);
             Text = "DarkMacro · " + version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -53,7 +51,6 @@ namespace PainelAtalhos
             var sidebar = Theme.Add(this, new Panel { BackColor = Theme.Sidebar }, 0, 0, 200, 660);
             Theme.Label(sidebar, "DarkMacro", 20, 22, 164, 30, size: 15, bold: true);
             Theme.Label(sidebar, version, 20, 55, 172, 20, Theme.Accent, 8, true);
-            Theme.Label(sidebar, "Olá, " + license.Holder, 19, 506, 165, 68, Theme.Text, 11, true);
             activity = Theme.Label(sidebar, "", 64, 590, 127, 28);
             toggle = Theme.Add(sidebar, new MacroSwitch(), 18, 591, 39, 24);
             toggle.Click += delegate { Toggle(); };
@@ -65,19 +62,14 @@ namespace PainelAtalhos
             var left = Theme.Add(this, new Card(), 224, 88, 250, 514);
             var right = Theme.Add(this, new Card(), 490, 88, 486, 514);
             alarms = Theme.Add(this, new AlarmPanel(), 224, 88, 752, 514);
-            var userPanel = Theme.Add(this, new Card(), 224, 88, 752, 240);
-            Theme.Label(userPanel, "Titular da licença", 24, 17, 704, 24, Theme.Muted);
-            Theme.Label(userPanel, license.Holder, 24, 48, 704, 68, size: 19, bold: true);
-            var remaining = Theme.Label(userPanel, license.Remaining(DateTime.UtcNow), 24, 128, 704, 33, Theme.Accent, 13, true);
-            Theme.Label(userPanel, "Válida até " + NtpClock.BrasiliaTime(license.ExpiresUtc).ToString("dd/MM/yyyy HH:mm") +
-                " · Brasília", 24, 172, 704, 26, Theme.Muted);
+            AddAttendantEditor(sidebar);
             var nextAlarm = Theme.Label(this, "Próximo alarme · —", 739, 23, 237, 40, Theme.Accent, 11, true);
             nextAlarm.TextAlign = ContentAlignment.MiddleRight;
             Button syncWindows = null;
             syncWindows = Theme.Button(this, "Sincronizar hora", 770, 23, 206, 40,
                 () => alarms.SyncWindows(syncWindows), true);
             syncWindows.Font = Theme.Font(11, true);
-            ThemeButton macrosTab = null, alarmTab = null, userTab = null;
+            ThemeButton macrosTab = null, alarmTab = null;
             Button syncNotice = Theme.Button(this, "Sincronização obrigatória", 739, 23, 237, 40,
                 () => alarmTab.PerformClick(), true);
             syncNotice.Font = Theme.Font(10, true);
@@ -95,22 +87,16 @@ namespace PainelAtalhos
                 current = tab;
                 left.Visible = right.Visible = current == Section.Macros;
                 alarms.Visible = current == Section.Alarms;
-                userPanel.Visible = current == Section.User;
                 updateSyncHeader();
-                section.Text = current == Section.User ? "User" : current == Section.Alarms ? "Alarmes da jornada" : "Suas macros";
-                subtitle.Text = current == Section.User ? "Licença do DarkMacro" :
-                    current == Section.Alarms ? "Saídas avisam 5 min antes. Retornos, 3 min antes." :
+                section.Text = current == Section.Alarms ? "Alarmes da jornada" : "Suas macros";
+                subtitle.Text = current == Section.Alarms ? "Saídas avisam 5 min antes. Retornos, 3 min antes." :
                     "Respostas prontas a uma tecla de distância.";
                 macrosTab.MarkSelected(current == Section.Macros);
                 alarmTab.MarkSelected(current == Section.Alarms);
-                userTab.MarkSelected(current == Section.User);
             };
             macrosTab = (ThemeButton)Theme.Button(sidebar, "Macros", 12, 100, 176, 42, () => switchTab(Section.Macros));
             alarmTab = (ThemeButton)Theme.Button(sidebar, "Alarmes", 12, 146, 176, 42, () => {
                 if (current != Section.Macros || ConfirmDraft()) switchTab(Section.Alarms);
-            });
-            userTab = (ThemeButton)Theme.Button(sidebar, "User", 12, 192, 176, 42, () => {
-                if (current != Section.Macros || ConfirmDraft()) switchTab(Section.User);
             });
             switchTab(Section.Macros);
             alarms.AlarmRaised += delegate {
@@ -180,12 +166,12 @@ namespace PainelAtalhos
                 Font = Theme.Font(8, true), AutoSize = true }, credit.Right + 4, 623, 75, 20);
             author.LinkClicked += delegate { Try(() => Native.Launch("https://www.instagram.com/s.melofh/")); };
             Theme.Label(this, "♥", author.Right + 4, 617, 22, 23, Color.FromArgb(255, 92, 104), 13);
+            DarkChrome.Attach(this, minimize: true);
 
             hotkeys = new Hotkeys(this, Execute);
             RefreshRows(settings.Entries.Count == 0 ? -1 : 0);
             Shown += delegate
             {
-                Native.DarkTitle(Handle);
                 try { hotkeys.Apply(this.settings, null); }
                 catch (Exception error) { this.settings = new Settings(this.settings.Entries, false, this.settings.Attendant); notice = (notice + " " + error.Message).Trim(); }
                 UpdateActivity();
@@ -193,15 +179,6 @@ namespace PainelAtalhos
                     "Macros desativadas. Você ainda pode editar e testar pelo painel.") : notice, notice.Length != 0);
             };
             Shown += delegate { CheckUpdates(false); };
-            licenseTimer.Tick += delegate {
-                var now = DateTime.UtcNow;
-                remaining.Text = license.Remaining(now);
-                if (now < license.ExpiresUtc) return;
-                licenseTimer.Stop();
-                licenseExpired = true;
-                Close();
-            };
-            licenseTimer.Start();
             Application.AddMessageFilter(this);
         }
 
@@ -225,11 +202,63 @@ namespace PainelAtalhos
             return false;
         }
 
+        void AddAttendantEditor(Panel sidebar)
+        {
+            var label = Theme.Label(sidebar, "SEU NOME", 19, 496, 165, 22, Theme.Muted, 8, true);
+            var editor = Theme.Edit(sidebar, "Seu nome", 12, 523, 176, 36);
+            editor.MaxLength = 80;
+            var greeting = Theme.Add(sidebar, new LinkLabel {
+                Font = Theme.Font(11, true), LinkColor = Theme.Text, ActiveLinkColor = Theme.Accent,
+                VisitedLinkColor = Theme.Text, LinkBehavior = LinkBehavior.NeverUnderline,
+                TextAlign = ContentAlignment.MiddleLeft, AccessibleDescription = "Clique para editar seu nome"
+            }, 19, 506, 165, 68);
+            bool editing = String.IsNullOrWhiteSpace(settings.Attendant);
+            Action updateGreeting = () => greeting.Text = Shortcut.GreetingForHour(alarms.AlarmNow.Hour) + ", " + settings.Attendant;
+            Action refresh = () => {
+                label.Visible = editor.Parent.Visible = editing;
+                greeting.Visible = !editing;
+                updateGreeting();
+            };
+            greetingTimer.Tick += delegate { if (!editing) updateGreeting(); };
+            greetingTimer.Start();
+            greeting.LinkClicked += delegate {
+                editing = true;
+                editor.Text = settings.Attendant;
+                refresh();
+                editor.Focus();
+                editor.SelectAll();
+            };
+            saveAttendant = () => {
+                if (!editing || String.IsNullOrWhiteSpace(editor.Text)) return;
+                string value = editor.Text.Trim();
+                if (value != settings.Attendant)
+                {
+                    try
+                    {
+                        var changed = new Settings(settings.Entries, settings.Active, value);
+                        store.Save(changed);
+                        settings = changed;
+                    }
+                    catch (IOException error) { Report(error.Message, true); return; }
+                    catch (UnauthorizedAccessException error) { Report(error.Message, true); return; }
+                }
+                editing = false;
+                refresh();
+            };
+            editor.Leave += delegate { saveAttendant(); };
+            editor.KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                saveAttendant();
+            };
+            refresh();
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                licenseTimer.Dispose();
+                greetingTimer.Dispose();
                 Application.RemoveMessageFilter(this);
             }
             base.Dispose(disposing);
@@ -299,7 +328,8 @@ namespace PainelAtalhos
         }
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (!installing && !licenseExpired && e.CloseReason == CloseReason.UserClosing && !ConfirmDraft())
+            if (saveAttendant != null) saveAttendant();
+            if (!installing && e.CloseReason == CloseReason.UserClosing && !ConfirmDraft())
             {
                 e.Cancel = true;
                 return;
@@ -473,8 +503,7 @@ namespace PainelAtalhos
         void Delete()
         {
             if (selected < 0 || IsDefaultMacro(selected)) return;
-            if (MessageBox.Show(this, "Excluir “" + draft.Name + "”?", "Excluir macro",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (!Dialogs.Notice(this, "Excluir macro", "Excluir “" + draft.Name + "”?", "Excluir")) return;
             Try(() => {
                 var items = settings.Entries.ToList();
                 items.RemoveAt(selected);
@@ -500,7 +529,7 @@ namespace PainelAtalhos
         void Preview(Shortcut entry, string fromKey)
         {
             if (preview != null) preview.Close();
-            var form = new PreviewWindow(entry, fromKey, Icon, license.Holder);
+            var form = new PreviewWindow(entry, fromKey, Icon, settings.Attendant, () => alarms.AlarmNow.Hour);
             preview = form;
             form.FormClosed += delegate { if (preview == form) preview = null; };
             form.Show(this);
@@ -525,7 +554,7 @@ namespace PainelAtalhos
                     if (entry.UsesName && input.Trim(' ', '\t', '\r', '\n').Length == 0)
                         throw new InvalidOperationException("Copie o nome do entregador antes de usar " + entry.Caption + ".");
                     if (!CanSend(active)) return;
-                    await MacroClipboard.WriteText(entry.Expand(input, DateTime.Now.Hour, license.Holder));
+                    await MacroClipboard.WriteText(entry.Expand(input, alarms.AlarmNow.Hour, settings.Attendant));
                     if (CanSend(active)) Native.Press(Keys.V, true);
                 }
             }
@@ -534,7 +563,7 @@ namespace PainelAtalhos
                 if (!closing)
                 {
                     Report(error.Message, true);
-                    if (active != Handle) MessageBox.Show(error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (active != Handle) Dialogs.Notice(this, "Erro na macro", error.Message);
                 }
             }
             finally { busy = false; }

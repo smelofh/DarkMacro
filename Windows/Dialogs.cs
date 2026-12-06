@@ -9,19 +9,25 @@ namespace PainelAtalhos
     {
         public static bool UpdateNotice(Form owner, string heading, string message, bool confirm = false)
         {
+            return Notice(owner, heading, message, confirm ? "Atualizar" : null);
+        }
+
+        public static bool Notice(Form owner, string heading, string message, string action = null)
+        {
             using (var dialog = new Form {
-                Text = "DarkMacro · Atualizações", StartPosition = FormStartPosition.CenterParent,
+                Text = "DarkMacro", StartPosition = owner == null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent,
                 ClientSize = new Size(450, 208), FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, BackColor = Theme.Canvas
             })
             {
                 Theme.Label(dialog, heading, 24, 18, 402, 36, size: 15, bold: true);
                 Theme.Label(dialog, message, 24, 56, 402, 91, Theme.Muted);
-                dialog.CancelButton = Theme.Button(dialog, confirm ? "Agora não" : "Fechar",
-                    confirm ? 190 : 306, 156, 120, 36, () => dialog.DialogResult = DialogResult.Cancel, !confirm);
-                if (confirm)
-                    Theme.Button(dialog, "Atualizar", 316, 156, 110, 36, () => dialog.DialogResult = DialogResult.Yes, true);
-                dialog.Shown += delegate { Native.DarkTitle(dialog.Handle); ((Control)dialog.CancelButton).Focus(); };
+                dialog.CancelButton = Theme.Button(dialog, action != null ? "Cancelar" : "Fechar",
+                    action != null ? 190 : 306, 156, 120, 36, () => dialog.DialogResult = DialogResult.Cancel, action == null);
+                if (action != null)
+                    Theme.Button(dialog, action, 316, 156, 110, 36, () => dialog.DialogResult = DialogResult.Yes, true);
+                DarkChrome.Attach(dialog);
+                dialog.Shown += delegate { ((Control)dialog.CancelButton).Focus(); };
                 return dialog.ShowDialog(owner) == DialogResult.Yes;
             }
         }
@@ -39,14 +45,14 @@ namespace PainelAtalhos
                 dialog.CancelButton = Theme.Button(dialog, "Cancelar", 68, 155, 108, 36, () => dialog.DialogResult = DialogResult.Cancel);
                 Theme.Button(dialog, "Descartar", 184, 155, 108, 36, () => dialog.DialogResult = DialogResult.No);
                 dialog.AcceptButton = Theme.Button(dialog, "Salvar", 300, 155, 108, 36, () => dialog.DialogResult = DialogResult.Yes, true);
-                dialog.Shown += delegate { Native.DarkTitle(dialog.Handle); };
+                DarkChrome.Attach(dialog);
                 return dialog.ShowDialog(owner);
             }
         }
     }
     internal sealed class PreviewWindow : Form
     {
-        public PreviewWindow(Shortcut entry, string fromKey, Icon icon, string attendant)
+        public PreviewWindow(Shortcut entry, string fromKey, Icon icon, string attendant, Func<int> currentHour)
         {
             Text = "Prévia da mensagem";
             Icon = icon;
@@ -84,12 +90,12 @@ namespace PainelAtalhos
             Theme.Label(this, "Resultado", 20, y, 550, 22, Theme.Muted);
             var output = Theme.Edit(this, "Resultado", 20, y + 24, 550, 146, true);
             output.ReadOnly = true;
-            Action update = () => output.Text = entry.Expand(example == null ? "" : example.Text, DateTime.Now.Hour, attendant);
+            Action update = () => output.Text = entry.Expand(example == null ? "" : example.Text, currentHour(), attendant);
             if (example != null) example.TextChanged += delegate { update(); };
             update();
             CancelButton = Theme.Button(this, "Fechar", 462, y + 182, 108, 34, Close, true);
             ClientSize = new Size(590, y + 236);
-            Shown += delegate { Native.DarkTitle(Handle); };
+            DarkChrome.Attach(this);
         }
     }
 }
