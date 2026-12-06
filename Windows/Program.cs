@@ -6,11 +6,6 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("DarkMacro")]
-[assembly: AssemblyProduct("DarkMacro")]
-[assembly: AssemblyVersion("3.0.2.0")]
-[assembly: AssemblyFileVersion("3.0.2.0")]
-
 namespace PainelAtalhos
 {
     internal static class Program
@@ -31,9 +26,7 @@ namespace PainelAtalhos
                 if (!created) return 0;
                 try
                 {
-                    Native.SetProcessDPIAware();
-                    Application.EnableVisualStyles();
-                    Application.SetCompatibleTextRenderingDefault(false);
+                    ApplicationConfiguration.Initialize();
                     Environment.CurrentDirectory = folder;
                     var localFolder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                     var store = new SettingsStore(folder, localFolder);

@@ -209,7 +209,8 @@ namespace PainelAtalhos
                     {
                         item.Title = Decode(parts[4]);
                         item.SendEnter = parts[5] != "0";
-                        item.CustomName = parts[5] != "";
+                        item.CustomName = parts[5] == "1" ||
+                            (parts[5] == "0" && item.Name != Shortcut.DestinationName(item.Title));
                         item.X = Int32.Parse(parts[6], CultureInfo.InvariantCulture);
                         item.Y = Int32.Parse(parts[7], CultureInfo.InvariantCulture);
                     }

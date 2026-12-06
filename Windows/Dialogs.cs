@@ -12,7 +12,7 @@ namespace PainelAtalhos
             return Notice(owner, heading, message, confirm ? "Atualizar" : null);
         }
 
-        public static bool Notice(Form owner, string heading, string message, string action = null)
+        public static bool Notice(Form? owner, string heading, string message, string? action = null)
         {
             using (var dialog = new Form {
                 Text = "DarkMacro", StartPosition = owner == null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent,
