@@ -193,25 +193,47 @@ namespace PainelAtalhos
                         throw new IOException("O DarkMacro continua em uso.");
                     Validate(staged, release);
                     string backup = staged + ".bak";
-                    File.Replace(staged, target, backup);
+                    ReplaceWithRetry(staged, target, backup);
                     try
                     {
                         using (Process.Start(new ProcessStartInfo(target) { UseShellExecute = false })) { }
                     }
                     catch
                     {
-                        File.Replace(backup, target, null);
+                        ReplaceWithRetry(backup, target, null);
                         throw;
                     }
-                    try { File.Delete(backup); } catch (IOException) { }
+                    DeleteWithRetry(backup);
                 }
-                finally { if (File.Exists(staged)) File.Delete(staged); }
+                finally { DeleteWithRetry(staged); }
                 return 0;
             }
             catch (Exception error)
             {
                 Dialogs.Notice(null, "Não foi possível atualizar", error.Message);
                 return 1;
+            }
+        }
+
+        static void ReplaceWithRetry(string source, string target, string? backup)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                try { File.Replace(source, target, backup); return; }
+                catch (IOException) { if (i == 99) throw; }
+                catch (UnauthorizedAccessException) { if (i == 99) throw; }
+                System.Threading.Thread.Sleep(50);
+            }
+        }
+
+        static void DeleteWithRetry(string path)
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                try { if (File.Exists(path)) File.Delete(path); return; }
+                catch (IOException) { if (i == 19) return; }
+                catch (UnauthorizedAccessException) { if (i == 19) return; }
+                System.Threading.Thread.Sleep(50);
             }
         }
 
