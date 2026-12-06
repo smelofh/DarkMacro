@@ -4,15 +4,16 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
     <Nullable>annotations</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DarkMacro</AssemblyName>
     <RootNamespace>PainelAtalhos</RootNamespace>
     <ApplicationIcon>DarkMacro.ico</ApplicationIcon>
-    <Version>4.0.0</Version>
-    <AssemblyVersion>4.0.0.0</AssemblyVersion>
-    <FileVersion>4.0.0.0</FileVersion>
-    <InformationalVersion>4.0.0</InformationalVersion>
+    <Version>4.0.1</Version>
+    <AssemblyVersion>4.0.1.0</AssemblyVersion>
+    <FileVersion>4.0.1.0</FileVersion>
+    <InformationalVersion>4.0.1</InformationalVersion>
     <Product>DarkMacro</Product>
     <Company>Sergio Melo</Company>
     <Copyright>Sergio Melo</Copyright>
@@ -27,6 +28,10 @@
   <ItemGroup>
     <EmbeddedResource Include="Windows\AlarmClock.wav" LogicalName="AlarmClock.wav" />
     <EmbeddedResource Include="DarkSave.ico" LogicalName="DarkSave.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Emoji.Wpf" Version="0.3.4" />
   </ItemGroup>
 
 </Project>

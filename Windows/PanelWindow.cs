@@ -14,7 +14,8 @@ namespace PainelAtalhos
         readonly Hotkeys hotkeys;
         readonly ShortcutList list = new ShortcutList();
         readonly Label status, activity, horizontalOffset, verticalOffset, legacyKey;
-        readonly TextBox name, body, target;
+        readonly TextBox name, target;
+        readonly EmojiTextBox body;
         readonly Button test, delete;
         readonly ThemeButton[] keys = new ThemeButton[12];
         readonly MacroSwitch toggle, selectionMode, pressEnter;
@@ -133,7 +134,10 @@ namespace PainelAtalhos
 
             messages = Theme.Add(right, new Panel { BackColor = Theme.Card }, 20, 204, 446, 242);
             Theme.Label(messages, "Mensagem", 0, 0, 446, 22, Theme.Muted);
-            body = Theme.Edit(messages, "Mensagem", 0, 26, 446, 181, true);
+            var bodyFrame = Theme.Add(messages, new EditFrame(), 0, 26, 446, 181);
+            bodyFrame.Padding = new Padding(11, 9, 6, 8);
+            body = new EmojiTextBox(false) { Dock = DockStyle.Fill };
+            bodyFrame.Controls.Add(body);
             Theme.Label(messages, "{saudacao}   {nome}   {seu-nome}", 0, 215, 446, 23, Theme.Muted, 8.5f);
 
             destination = Theme.Add(right, new Panel { BackColor = Theme.Card }, 20, 204, 446, 242);
@@ -191,12 +195,8 @@ namespace PainelAtalhos
                 if (window == this || (window != null && window.Owner == this))
                 {
                     var field = window.ActiveControl as TextBox;
-                    if (field != null && field.Parent is EditFrame)
-                    {
-                        bool same = clicked == field;
-                        if (!same || message.Msg == 0x201) window.ActiveControl = null;
-                        if (same && message.Msg == 0x201) return true;
-                    }
+                    if (field != null && field.Parent is EditFrame && clicked != field)
+                        window.ActiveControl = null;
                 }
             }
             return false;
@@ -422,7 +422,7 @@ namespace PainelAtalhos
             for (int i = 0; i < keys.Length; i++)
             {
                 var key = keys[i];
-                key.Enabled = OwnerOf(Keys.F1 + i) == null;
+                key.Enabled = OwnerOf((int)(Keys.F1 + i)) == null;
                 key.MarkSelected(draft.Modifiers == 0 && draft.Key == key.Text);
             }
             legacyKey.Text = draft.VirtualKey != Keys.None &&
@@ -482,13 +482,13 @@ namespace PainelAtalhos
                 Report(settings.Active ? "Macros ativadas." : "Macros desativadas. Você ainda pode editar e testar pelo painel.");
             });
         }
-        Shortcut OwnerOf(Keys value) { return settings.Entries.Where((entry, index) => index != selected && entry.VirtualKey == value).FirstOrDefault(); }
+        Shortcut OwnerOf(int binding) { return settings.Entries.Where((entry, index) => index != selected && entry.Binding == binding).FirstOrDefault(); }
         bool Save()
         {
             try {
                 var entry = ReadDraft();
                 var items = settings.Entries.ToList();
-                var owner = OwnerOf(entry.VirtualKey);
+                var owner = OwnerOf(entry.Binding);
                 if (owner != null && (selected < 0 || entry.Binding != items[selected].Binding))
                     throw new InvalidDataException(entry.Caption + " já está atribuído a “" + owner.Name + "”.");
                 int row = selected < 0 ? items.Count : selected;

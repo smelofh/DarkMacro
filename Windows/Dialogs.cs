@@ -88,8 +88,8 @@ namespace PainelAtalhos
                 y += 80;
             }
             Theme.Label(this, "Resultado", 20, y, 550, 22, Theme.Muted);
-            var output = Theme.Edit(this, "Resultado", 20, y + 24, 550, 146, true);
-            output.ReadOnly = true;
+            var output = new EmojiTextBox(true) { Bounds = new Rectangle(20, y + 24, 550, 146) };
+            this.Controls.Add(output);
             Action update = () => output.Text = entry.Expand(example == null ? "" : example.Text, currentHour(), attendant);
             if (example != null) example.TextChanged += delegate { update(); };
             update();
