@@ -12,7 +12,7 @@ namespace PainelAtalhos
         AlarmSchedule(DateTime[] punches, DateTime now)
         {
             Punches = punches;
-            for (int i = 1; i < punches.Length; i++) handled[i] = now >= punches[i];
+            for (int i = 0; i < punches.Length; i++) handled[i] = now >= punches[i];
         }
 
         public static AlarmSchedule Parse(string text, DateTime now)
@@ -36,27 +36,32 @@ namespace PainelAtalhos
                     throw new FormatException("Confira a ordem das batidas da jornada.");
                 times.Add(stamp);
             }
-            if (times[7].Date > now.Date && now <= times[7].AddDays(-1))
-                for (int i = 0; i < 8; i++) times[i] = times[i].AddDays(-1);
+            int dayOffset = 0;
+            if (times[7].Date > now.Date && now < times[7].AddDays(-1))
+                dayOffset = -1;
+            else if (now >= times[7] && times[0].AddDays(1) - now < TimeSpan.FromHours(12))
+                dayOffset = 1;
+            if (dayOffset != 0)
+                for (int i = 0; i < times.Count; i++) times[i] = times[i].AddDays(dayOffset);
             return new AlarmSchedule(times.ToArray(), now);
         }
 
         public DateTime AlertTime(int index)
         {
-            return Punches[index].AddMinutes(index % 2 == 0 ? -3 : -5);
+            return Punches[index].AddMinutes(index > 0 && index % 2 == 0 ? -3 : -5);
         }
 
         public int NextAlarm()
         {
             int next = -1;
-            for (int i = 1; i < 8; i++)
+            for (int i = 0; i < 8; i++)
                 if (!handled[i] && (next < 0 || AlertTime(i) < AlertTime(next))) next = i;
             return next;
         }
 
         public IEnumerable<int> TakeDue(DateTime now)
         {
-            for (int i = 1; i < 8; i++)
+            for (int i = 0; i < 8; i++)
             {
                 if (handled[i] || now < AlertTime(i)) continue;
                 handled[i] = true;
@@ -67,6 +72,14 @@ namespace PainelAtalhos
         public static void Verify()
         {
             DateTime day = new DateTime(2026, 12, 5);
+            const string midnight = "00:00 01:10 01:20 02:00 02:20 03:00 03:10 06:00";
+            var overnightStart = Parse(midnight, day.AddHours(23).AddMinutes(29));
+            if (overnightStart.Punches[0] != day.AddDays(1) || overnightStart.NextAlarm() != 0 ||
+                overnightStart.AlertTime(0) != day.AddHours(23).AddMinutes(55) ||
+                Parse(midnight, day.AddHours(12)).NextAlarm() != -1 ||
+                Parse(midnight, day.AddHours(12).AddMinutes(1)).NextAlarm() != 0 ||
+                Parse(midnight, day.AddHours(3)).Punches[0] != day)
+                throw new Exception("Falha ao escolher o dia da jornada na janela de 12 horas.");
             var longShift = Parse("08:00 10:00 10:10 12:00 13:00 14:00 14:10 16:20", day);
             var customShift = Parse("08:00 10:00 10:10 12:00 13:15 14:00 14:10 16:20", day);
             if (longShift.Punches[4] != day.AddHours(13) || customShift.AlertTime(4) != day.AddHours(13).AddMinutes(12))
@@ -74,11 +87,11 @@ namespace PainelAtalhos
             var full = Parse("08:00 10:00\n10:10 12:00\n12:20 14:00\n14:10 16:00", day);
             for (int i = 0; i < 8; i++)
             {
-                DateTime due = full.Punches[i].AddMinutes(i % 2 == 0 ? -3 : -5);
+                DateTime due = full.Punches[i].AddMinutes(i > 0 && i % 2 == 0 ? -3 : -5);
                 if (new List<int>(full.TakeDue(due.AddSeconds(-1))).Count != 0)
                     throw new Exception("Alarme antecipado.");
                 var events = new List<int>(full.TakeDue(due));
-                if ((i == 0 ? events.Count != 0 : events.Count != 1 || events[0] != i) ||
+                if (events.Count != 1 || events[0] != i ||
                     new List<int>(full.TakeDue(due)).Count != 0) throw new Exception("Falha no disparo do alarme.");
             }
             var example = Parse("18:00 18:45 18:55 19:20 19:40 20:00 20:10 00:12", day.AddHours(18));

@@ -13,6 +13,7 @@ namespace PainelAtalhos
     {
         public string Kind, Name, Key, Body, Title;
         public int Modifiers, X, Y;
+        public bool SendEnter = true, CustomName;
         public bool IsDestination { get { return Kind == "chat"; } }
         public Keys VirtualKey { get { return ParseKey(Key); } }
         public int Binding { get { return (Modifiers << 16) | (int)VirtualKey; } }
@@ -35,13 +36,22 @@ namespace PainelAtalhos
             return Regex.Replace(text, @"\r\n|\r|\n", "\r\n");
         }
 
-        public string Expand(string input, int hour)
+        public bool UsesName { get { return (Body ?? "").Contains("{nome}"); } }
+
+        internal static string MigrateGreeting(string text)
         {
-            if (Kind != "greeting") return Body;
+            return Regex.Replace(text, @"(?im)^Aqui é (?:o )?Sergio\b", "Aqui é o {seu-nome}");
+        }
+
+        public string Expand(string input, int hour, string attendant = "")
+        {
             var name = input.Trim(' ', '\t', '\r', '\n').ToLower(CultureInfo.CurrentCulture);
             if (name.Length > 0) name = char.ToUpper(name[0], CultureInfo.CurrentCulture) + name.Substring(1);
             var greeting = hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
-            return Regex.Replace(Body, @"\{(?:nome|saudação)\}", m => m.Value == "{nome}" ? name : greeting);
+            string message = Body ?? "";
+            if (Kind == "greeting") message = MigrateGreeting(message);
+            return Regex.Replace(message, @"\{(?:nome|saudação|saudacao|atendente|seu-nome)\}",
+                m => m.Value == "{nome}" ? name : m.Value == "{atendente}" || m.Value == "{seu-nome}" ? attendant : greeting);
         }
 
         public static Keys ParseKey(string key)
@@ -75,13 +85,15 @@ namespace PainelAtalhos
     {
         public readonly List<Shortcut> Entries;
         public readonly bool Active;
-        public Settings(List<Shortcut> entries, bool active) { Entries = entries; Active = active; }
+        public readonly string Attendant;
+        public Settings(List<Shortcut> entries, bool active, string attendant = "")
+        { Entries = entries; Active = active; Attendant = attendant; }
 
         public static Settings Defaults()
         {
             return new Settings(new List<Shortcut> {
                 new Shortcut { Kind = "greeting", Name = "Saudação", Key = "F2",
-                    Body = "{saudação}, {nome}! Tudo bem?\r\nAqui é o Sergio, vou te ajudar por aqui.\r\nPode deixar que já estou vendo isso com você, só um instante." },
+                    Body = "{saudação}, {nome}! Tudo bem?\r\nAqui é o {seu-nome}, vou te ajudar por aqui.\r\nPode deixar que já estou vendo isso com você, só um instante." },
                 new Shortcut { Kind = "farewell", Name = "Despedida", Key = "F3",
                     Body = "Foi um prazer te ajudar hoje! Desejo ótimas rotas e muita proteção no seu dia.\r\n\r\nSe o meu atendimento resolveu sua dúvida, sua avaliação no app faz toda a diferença para o meu trabalho." },
                 Shortcut.Destination("Enviar seleção ao ChatGPT", "F4", 0)
@@ -106,9 +118,6 @@ namespace PainelAtalhos
                     throw new InvalidDataException(entry.Caption + " já está atribuído a “" + owner + "”.");
                 used.Add(entry.Binding, entry.Name);
             }
-            foreach (var kind in new[] { "greeting", "farewell", "chat" })
-                if (Entries.Count(x => x.Kind == kind) != 1)
-                    throw new InvalidDataException("A configuração deve conter as três ações originais.");
         }
 
         public static void ValidateDestination(Shortcut entry)
@@ -125,6 +134,7 @@ namespace PainelAtalhos
         internal const string FileName = "darksave" + FileExtension;
         readonly string portable, local, legacyPortable, legacyLocal;
         string writePath;
+        public string LicenseCode { get; set; }
         public SettingsStore(string folder, string localFolder)
         {
             portable = Path.Combine(folder, FileName);
@@ -150,7 +160,13 @@ namespace PainelAtalhos
             var source = new[] { writePath, otherPath, legacyPortable, legacyLocal }.FirstOrDefault(File.Exists);
             if (source == null) return Settings.Defaults();
             Settings result;
-            try { result = Read(source); }
+            try
+            {
+                result = Read(source);
+                const string prefix = "licenca\t";
+                var line = File.ReadLines(source, Encoding.UTF8).FirstOrDefault(row => row.StartsWith(prefix, StringComparison.Ordinal));
+                LicenseCode = line == null ? null : line.Substring(prefix.Length);
+            }
             catch (Exception error)
             {
                 notice = "Configuração inválida. Exibindo os padrões. " + error.Message;
@@ -172,9 +188,16 @@ namespace PainelAtalhos
             if (!legacy && lines[0] != "PainelAtalhos v2\t0" && lines[0] != "PainelAtalhos v2\t1")
                 throw new InvalidDataException("Formato de configurações desconhecido.");
             var entries = new List<Shortcut>();
+            string attendant = "";
             foreach (var line in lines.Skip(1))
             {
                 var parts = line.Split('\t');
+                if (!legacy && parts.Length == 2 && parts[0] == "licenca") continue;
+                if (!legacy && parts.Length == 2 && parts[0] == "atendente")
+                {
+                    attendant = Decode(parts[1]);
+                    continue;
+                }
                 bool destination = parts[0] == "chat";
                 int modifiers;
                 if (parts.Length != (destination && !legacy ? 8 : 5) ||
@@ -186,16 +209,22 @@ namespace PainelAtalhos
                     if (!legacy)
                     {
                         item.Title = Decode(parts[4]);
+                        item.SendEnter = parts[5] != "0";
+                        item.CustomName = parts[5] != "";
                         item.X = Int32.Parse(parts[6], CultureInfo.InvariantCulture);
                         item.Y = Int32.Parse(parts[7], CultureInfo.InvariantCulture);
                     }
-                    item.Name = Shortcut.DestinationName(item.Title);
+                    if (!item.CustomName) item.Name = Shortcut.DestinationName(item.Title);
                     entries.Add(item);
                 }
-                else entries.Add(new Shortcut { Kind = parts[0], Name = Decode(parts[1]), Modifiers = modifiers,
-                    Key = parts[3], Body = Shortcut.NormalizeBody(Decode(parts[4])) });
+                else
+                {
+                    string body = Shortcut.NormalizeBody(Decode(parts[4]));
+                    entries.Add(new Shortcut { Kind = parts[0], Name = Decode(parts[1]), Modifiers = modifiers,
+                        Key = parts[3], Body = parts[0] == "greeting" ? Shortcut.MigrateGreeting(body) : body });
+                }
             }
-            var result = new Settings(entries, legacy || lines[0].EndsWith("\t1", StringComparison.Ordinal));
+            var result = new Settings(entries, legacy || lines[0].EndsWith("\t1", StringComparison.Ordinal), attendant);
             result.Validate();
             return result;
         }
@@ -209,11 +238,14 @@ namespace PainelAtalhos
                 using (var writer = new StreamWriter(temp, false, new UTF8Encoding(true)))
                 {
                     writer.WriteLine("PainelAtalhos v2\t" + (settings.Active ? "1" : "0"));
+                    if (!String.IsNullOrEmpty(LicenseCode)) writer.WriteLine("licenca\t" + LicenseCode);
+                    if (settings.Attendant.Length > 0) writer.WriteLine("atendente\t" + Encode(settings.Attendant));
                     foreach (var item in settings.Entries)
                     {
                         writer.WriteLine(String.Join("\t", item.Kind, Encode(item.Name),
                             item.Modifiers.ToString(CultureInfo.InvariantCulture), item.Key,
-                            item.IsDestination ? String.Join("\t", Encode(item.Title), "",
+                            item.IsDestination ? String.Join("\t", Encode(item.Title),
+                                item.SendEnter ? (item.CustomName ? "1" : "") : "0",
                                 item.X.ToString(CultureInfo.InvariantCulture), item.Y.ToString(CultureInfo.InvariantCulture)) : Encode(item.Body)));
                     }
                 }

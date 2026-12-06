@@ -7,10 +7,12 @@ namespace PainelAtalhos
 {
     internal static class Theme
     {
-        public static readonly Color Canvas = Color.FromArgb(16, 19, 25), Card = Color.FromArgb(25, 30, 40),
-            Field = Color.FromArgb(17, 22, 32), Border = Color.FromArgb(48, 57, 73), Text = Color.FromArgb(243, 246, 250),
+        public static readonly Color Canvas = Color.FromArgb(15, 17, 23), Sidebar = Color.FromArgb(10, 12, 17),
+            Card = Color.FromArgb(23, 26, 35), Field = Color.FromArgb(16, 19, 26),
+            Border = Color.FromArgb(39, 44, 57), Text = Color.FromArgb(237, 239, 245),
             Muted = Color.FromArgb(169, 181, 199), Mint = Color.FromArgb(114, 234, 193), Ink = Color.FromArgb(16, 38, 30),
-            Selected = Color.FromArgb(35, 58, 57), Badge = Color.FromArgb(37, 45, 58), Error = Color.FromArgb(255, 173, 181);
+            Selected = Color.FromArgb(39, 34, 70), Badge = Color.FromArgb(34, 39, 54),
+            Accent = Color.FromArgb(145, 132, 255), Error = Color.FromArgb(255, 173, 181);
 
         public static Font Font(float size, bool bold = false) { return new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular); }
         public static T Add<T>(Control parent, T control, int x, int y, int w, int h) where T : Control
@@ -63,11 +65,13 @@ namespace PainelAtalhos
 
     internal sealed class EditFrame : Panel
     {
+        public bool Invalid { get; set; }
         public EditFrame() { BackColor = Theme.Field; DoubleBuffered = true; }
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(Parent.BackColor);
-            Theme.Rounded(e.Graphics, ClientRectangle, 6, Theme.Field, ContainsFocus ? Theme.Mint : Theme.Border);
+            Theme.Rounded(e.Graphics, ClientRectangle, 8, Theme.Field,
+                Invalid ? Theme.Error : ContainsFocus ? Theme.Accent : Theme.Border);
             base.OnPaint(e);
         }
     }
@@ -75,10 +79,17 @@ namespace PainelAtalhos
     internal sealed class ThemeButton : Button
     {
         readonly bool primary;
-        bool hovered;
+        bool hovered, selected;
+        public void MarkSelected(bool value)
+        {
+            selected = value;
+            AccessibleDescription = value ? "Seção atual" : "";
+            Invalidate();
+        }
         public ThemeButton(bool primary)
         {
             this.primary = primary;
+            ForeColor = Theme.Text;
             FlatStyle = FlatStyle.Flat;
             UseMnemonic = false;
             Cursor = Cursors.Hand;
@@ -91,14 +102,23 @@ namespace PainelAtalhos
         protected override void OnPaint(PaintEventArgs e)
         {
             var back = Parent.BackColor;
-            var fill = !Enabled ? back : primary ? Theme.Mint : hovered ? Theme.Selected : Theme.Badge;
+            var fill = !Enabled ? back : primary && hovered ? Color.FromArgb(180, 168, 255) :
+                primary || selected && Parent.BackColor != Theme.Sidebar ? Theme.Accent :
+                hovered || selected ? Theme.Selected : Parent.BackColor == Theme.Sidebar ? Theme.Card : back;
             e.Graphics.Clear(back);
-            Theme.Rounded(e.Graphics, ClientRectangle, 7, fill, Focused ? Theme.Mint : primary ? fill : Theme.Border);
-            TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(5, 0, Width - 10, Height),
-                Enabled ? primary ? Theme.Ink : Theme.Text : Theme.Muted,
-                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
+            Theme.Rounded(e.Graphics, ClientRectangle, 8, fill, Focused ? Theme.Accent : primary ? fill : Theme.Border);
+            if (selected && Parent.BackColor == Theme.Sidebar)
+                Theme.Rounded(e.Graphics, new Rectangle(3, Height / 4, 3, Height / 2), 1, Theme.Accent, Theme.Accent);
+            TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(2, 0, Width - 4, Height),
+                Enabled ? primary || selected && Parent.BackColor != Theme.Sidebar ? Theme.Ink : ForeColor == Color.Empty ? Theme.Text : ForeColor : Theme.Muted,
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
         }
+    }
+
+    internal sealed class BufferedPanel : Panel
+    {
+        public BufferedPanel() { DoubleBuffered = true; ResizeRedraw = true; }
     }
 
     internal class Card : Panel
@@ -114,11 +134,9 @@ namespace PainelAtalhos
 
     internal sealed class ShortcutList : ListBox
     {
-        public string DestinationName { get; set; }
-
         public ShortcutList()
         {
-            DrawMode = DrawMode.OwnerDrawFixed; ItemHeight = 44; BackColor = Theme.Card;
+            DrawMode = DrawMode.OwnerDrawFixed; ItemHeight = 52; BackColor = Theme.Card;
             BorderStyle = BorderStyle.None; IntegralHeight = false; AccessibleName = "Minhas macros";
             FormattingEnabled = true;
             Format += (sender, args) => { var item = (Shortcut)args.ListItem; args.Value = item.Name + " — " + item.Caption; };
@@ -135,16 +153,25 @@ namespace PainelAtalhos
             var item = (Shortcut)Items[e.Index];
             bool selected = (e.State & DrawItemState.Selected) != 0;
             var row = Rectangle.Inflate(e.Bounds, -2, -3);
-            if (selected) Theme.Rounded(e.Graphics, row, 7, Theme.Selected, Theme.Selected);
+            if (selected) Theme.Rounded(e.Graphics, row, 8, Theme.Selected, Theme.Accent);
             var badge = item.Caption.Replace(" + ", "+");
             int width = Math.Max(35, TextRenderer.MeasureText(badge, Font).Width + 9);
-            var key = new Rectangle(row.Right - width - 10, row.Y + (row.Height - 24) / 2, width, 24);
-            Theme.Rounded(e.Graphics, key, 5, Theme.Badge, Theme.Badge);
+            var key = new Rectangle(row.X + 10, row.Y + (row.Height - 24) / 2, width, 24);
+            Theme.Rounded(e.Graphics, key, 6, selected ? Theme.Accent : Theme.Field, Theme.Border);
             var flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
-            TextRenderer.DrawText(e.Graphics, badge, Font, key, selected ? Theme.Mint : Theme.Muted, flags | TextFormatFlags.HorizontalCenter);
-            string displayName = item.IsDestination && selected ? DestinationName ?? item.Name : item.Name;
-            TextRenderer.DrawText(e.Graphics, displayName, Font, new Rectangle(row.X + 10, row.Y,
-                Math.Max(1, key.X - row.X - 19), row.Height), Theme.Text, flags | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(e.Graphics, badge, Font, key, selected ? Theme.Ink : Theme.Muted, flags | TextFormatFlags.HorizontalCenter);
+            int textLeft = key.Right + 9;
+            int textWidth = Math.Max(1, row.Right - textLeft - 7);
+            int half = row.Height / 2;
+            flags |= TextFormatFlags.EndEllipsis;
+            using (var titleFont = Theme.Font(9, true))
+                TextRenderer.DrawText(e.Graphics, item.Name, titleFont, new Rectangle(textLeft, row.Y + 2, textWidth, half),
+                    Theme.Text, flags);
+            string summary = item.IsDestination ? "Seleção → " + item.Title :
+                (item.Body ?? "").Replace("\r", "").Replace('\n', ' ');
+            using (var summaryFont = Theme.Font(8))
+                TextRenderer.DrawText(e.Graphics, summary, summaryFont, new Rectangle(textLeft, row.Y + half, textWidth, half - 2),
+                    Theme.Muted, flags);
         }
     }
 }

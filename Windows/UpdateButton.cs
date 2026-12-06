@@ -49,10 +49,10 @@ namespace PainelAtalhos
             if (percent >= 0)
             {
                 var bar = new Rectangle(1, Height / 6, Width - 2, Height * 2 / 3);
-                Theme.Rounded(g, bar, bar.Height / 2, Theme.Badge, Theme.Border);
+                Theme.Rounded(g, bar, 7, Theme.Badge, Theme.Border);
                 var fill = Rectangle.Inflate(bar, -2, -2);
                 fill.Width = fill.Width * percent / 100;
-                Theme.Rounded(g, fill, bar.Height / 2, Theme.Selected, Theme.Selected);
+                Theme.Rounded(g, fill, 6, Theme.Selected, Theme.Selected);
                 TextRenderer.DrawText(g, "Baixando  " + percent + "%", Font, bar, Theme.Text,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 return;
@@ -60,16 +60,16 @@ namespace PainelAtalhos
 
             float unit = Height / 44f;
             g.ScaleTransform(unit, unit);
-            using (var bg = new SolidBrush(hovered ? Theme.Selected : Theme.Card))
-            using (var edge = new Pen(Focused || hovered ? Theme.Mint : Theme.Border, 1.5f))
-            using (var arrow = new Pen(Theme.Mint, 2.2f))
+            Theme.Rounded(g, new Rectangle(3, 3, 38, 38), 10, hovered ? Theme.Selected : Theme.Card,
+                Focused || hovered ? Theme.Accent : Theme.Border);
+            using (var arrow = new Pen(Theme.Accent, 2.2f))
             {
-                g.FillEllipse(bg, 2, 6, 35, 35);
-                g.DrawEllipse(edge, 2, 6, 35, 35);
                 arrow.StartCap = arrow.EndCap = LineCap.Round;
                 arrow.LineJoin = LineJoin.Round;
-                g.DrawLine(arrow, 19.5f, 30, 19.5f, 17);
-                g.DrawLines(arrow, new PointF[] { new PointF(13, 23), new PointF(19.5f, 16.5f), new PointF(26, 23) });
+                g.DrawLine(arrow, 22, 27, 22, 12);
+                g.DrawLines(arrow, new[] { new PointF(16, 18), new PointF(22, 12), new PointF(28, 18) });
+                g.DrawLines(arrow, new[] { new PointF(13, 26), new PointF(13, 31),
+                    new PointF(31, 31), new PointF(31, 26) });
             }
             if (available)
             {
