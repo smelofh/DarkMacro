@@ -133,18 +133,20 @@ namespace PainelAtalhos
             using var response = await Download.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             await using var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             var buffer = new byte[65536];
             long total = 0;
             int count, previous = -1;
-            while ((count = await input.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                total += count;
-                if (total > release.Size) throw new InvalidDataException("Download maior que o esperado.");
-                await output.WriteAsync(buffer.AsMemory(0, count)).ConfigureAwait(false);
-                int percent = (int)(100 * total / release.Size);
-                if (percent != previous) progress.Report(percent);
-                previous = percent;
+                while ((count = await input.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+                {
+                    total += count;
+                    if (total > release.Size) throw new InvalidDataException("Download maior que o esperado.");
+                    await output.WriteAsync(buffer.AsMemory(0, count)).ConfigureAwait(false);
+                    int percent = (int)(100 * total / release.Size);
+                    if (percent != previous) progress.Report(percent);
+                    previous = percent;
+                }
             }
             Validate(path, release);
         }
