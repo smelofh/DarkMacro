@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Compila o aplicativo Windows e verifica o executável antes de publicá-lo.
 .PARAMETER Saida
@@ -28,21 +28,16 @@ $report = Join-Path $stage 'verificacao.log'
 $icon = Join-Path $PSScriptRoot 'DarkMacro.ico'
 $saveIcon = Join-Path $PSScriptRoot 'DarkSave.ico'
 try {
-    $entry = 'PainelAtalhos.Program'
     $options = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/warnaserror+', '/codepage:65001',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll',
-        '/reference:System.Security.dll', "/main:$entry",
         "/out:$candidate", "/win32icon:$icon", "/resource:$saveIcon,DarkSave.ico",
-        "/resource:$PSScriptRoot\Windows\AlarmClock.wav,AlarmClock.wav",
-        "/resource:$PSScriptRoot\Windows\LicencaPublica.xml,LicencaPublica.xml")
+        "/resource:$PSScriptRoot\Windows\AlarmClock.wav,AlarmClock.wav")
     & $compiler @options @($code.FullName)
     if ($LASTEXITCODE -ne 0) { throw "Falha na compilação. Código $LASTEXITCODE." }
 
-    & {
-        $check = Start-Process -FilePath $candidate -ArgumentList ('--verificar "{0}"' -f $report) -WindowStyle Hidden -Wait -PassThru
-        $result = if (Test-Path -LiteralPath $report) { (Get-Content -LiteralPath $report -Raw).Trim() }
-        if ($check.ExitCode -ne 0 -or $result -ne 'OK') { throw "Falha na verificação: $result" }
-    }
+    $check = Start-Process -FilePath $candidate -ArgumentList ('--verificar "{0}"' -f $report) -WindowStyle Hidden -Wait -PassThru
+    $result = if (Test-Path -LiteralPath $report) { (Get-Content -LiteralPath $report -Raw).Trim() }
+    if ($check.ExitCode -ne 0 -or $result -ne 'OK') { throw "Falha na verificação: $result" }
     if ($Certificado) {
         $signature = Set-AuthenticodeSignature -FilePath $candidate -Certificate $Certificado -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
         if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) { throw "Falha ao assinar: $($signature.StatusMessage)" }

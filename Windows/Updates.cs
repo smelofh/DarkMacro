@@ -178,7 +178,7 @@ namespace PainelAtalhos
             }
             catch (Exception error)
             {
-                MessageBox.Show("Não foi possível concluir a atualização. " + error.Message, "DarkMacro");
+                Dialogs.Notice(null, "Não foi possível atualizar", error.Message);
                 return 1;
             }
         }

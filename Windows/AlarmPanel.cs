@@ -22,7 +22,7 @@ namespace PainelAtalhos
         readonly System.Diagnostics.Stopwatch syncTimer = System.Diagnostics.Stopwatch.StartNew();
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
-        DateTime AlarmNow { get { return NtpClock.BrasiliaTime(UtcReference); } }
+        internal DateTime AlarmNow { get { return NtpClock.BrasiliaTime(UtcReference); } }
         readonly Timer timer = new Timer { Interval = 500 };
         AlarmSchedule schedule;
         Form alert;
@@ -118,7 +118,7 @@ namespace PainelAtalhos
 
         void Tick()
         {
-            if ((Visible || schedule != null) && syncTimer.Elapsed >= nextSync) SyncClock();
+            if (syncTimer.Elapsed >= nextSync) SyncClock();
             DateTime now = AlarmNow;
             bool highlightNext = true;
             for (int i = 0; i < punches.Length; i++)
@@ -185,14 +185,14 @@ namespace PainelAtalhos
                 int result = await Task.Run(() => NtpClock.SyncWindowsAsAdministrator());
                 if (IsDisposed) return;
                 if (result != 0)
-                    MessageBox.Show(FindForm(), result == 2 ? "O servidor de horário não respondeu." :
-                        "O Windows não conseguiu ajustar o relógio.", "Sincronizar hora");
+                    Dialogs.Notice(FindForm(), "Sincronizar hora", result == 2 ? "O servidor de horário não respondeu." :
+                        "O Windows não conseguiu ajustar o relógio.");
                 Tick();
             }
             catch (System.ComponentModel.Win32Exception error)
             {
                 if (!IsDisposed && error.NativeErrorCode != 1223)
-                    MessageBox.Show(FindForm(), error.Message, "Sincronizar hora");
+                    Dialogs.Notice(FindForm(), "Sincronizar hora", error.Message);
             }
             finally { if (!IsDisposed) syncWindows.Enabled = true; }
         }
@@ -225,9 +225,9 @@ namespace PainelAtalhos
                 input.ReadOnly = false;
                 clear.Enabled = true;
             };
+            DarkChrome.Attach(window, close: false);
             window.Show(FindForm());
             window.Activate();
-            Native.DarkTitle(window.Handle);
             player.PlayLooping();
         }
 

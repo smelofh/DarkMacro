@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("DarkMacro")]
 [assembly: AssemblyProduct("DarkMacro")]
-[assembly: AssemblyVersion("3.0.1.0")]
-[assembly: AssemblyFileVersion("3.0.1.0")]
+[assembly: AssemblyVersion("3.0.2.0")]
+[assembly: AssemblyFileVersion("3.0.2.0")]
 
 namespace PainelAtalhos
 {
@@ -39,34 +39,13 @@ namespace PainelAtalhos
                     var store = new SettingsStore(folder, localFolder);
                     string notice;
                     var settings = store.Load(out notice);
-                    License license = null;
-                    string licenseError = "";
-                    using (var device = new DeviceLicense(Path.Combine(localFolder, "DarkMacro", "dispositivo.dat")))
-                    {
-                        if (!String.IsNullOrEmpty(store.LicenseCode))
-                        {
-                            try { license = device.Activate(store.LicenseCode, DateTime.UtcNow); }
-                            catch (FormatException error) { licenseError = error.Message; }
-                        }
-                        if (license == null)
-                        {
-                            using (var activation = new LicenseWindow(device, licenseError, token => {
-                                store.LicenseCode = token;
-                                store.Save(settings);
-                            }))
-                            {
-                                if (activation.ShowDialog() != DialogResult.OK) return 0;
-                                license = activation.ActiveLicense;
-                            }
-                        }
-                    }
                     SaveFileIcon.Register(localFolder);
-                    using (var window = new PanelWindow(store, settings, notice, license)) Application.Run(window);
+                    using (var window = new PanelWindow(store, settings, notice)) Application.Run(window);
                     return 0;
                 }
                 catch (Exception error)
                 {
-                    MessageBox.Show(error.Message, "DarkMacro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    Dialogs.Notice(null, "Não foi possível abrir o DarkMacro", error.Message);
                     return 1;
                 }
             }
