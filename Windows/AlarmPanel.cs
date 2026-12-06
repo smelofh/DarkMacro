@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Media;
 using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using System.Threading.Tasks;
 using System.Globalization;
@@ -25,6 +26,7 @@ namespace PainelAtalhos
         internal DateTime AlarmNow { get { return NtpClock.BrasiliaTime(UtcReference); } }
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
         AlarmSchedule schedule;
+        bool updatingInput;
         Form alert;
         readonly Queue<int> pending = new Queue<int>();
         readonly Stream sound = typeof(AlarmPanel).Assembly.GetManifestResourceStream("AlarmClock.wav");
@@ -43,8 +45,8 @@ namespace PainelAtalhos
             BackColor = Theme.Canvas;
             var form = Theme.Add(this, new Card(), 0, 0, 752, 118);
             feedback = Theme.Label(form, Guide, 20, 9, 475, 29, Theme.Muted);
-            input = Theme.Edit(form, "Horários do Workspace", 20, 44, 611, 54, true);
-            clear = Theme.Button(form, "Limpar", 642, 53, 90, 36, input.Clear);
+            input = Theme.Edit(form, "Horários do Workspace", 20, 47, 611, 40, false, true);
+            clear = Theme.Button(form, "Limpar", 642, 49, 90, 36, input.Clear);
             var countdown = Theme.Add(this, new Card(), 0, 134, 368, 380);
             currentTime = Theme.Label(countdown, "", 19, 281, 330, 37, Theme.Text, 17, true);
             currentDate = Theme.Label(countdown, "", 19, 316, 330, 22, Theme.Muted, 8.5f);
@@ -92,7 +94,7 @@ namespace PainelAtalhos
             clock.BackColor = caption.BackColor = Theme.Card;
             currentTime.BackColor = currentDate.BackColor = Theme.Card;
 
-            input.TextChanged += delegate { LoadSchedule(); };
+            input.TextChanged += delegate { if (!updatingInput) LoadSchedule(); };
 
             timer.Tick += delegate { Tick(); };
             timer.Start();
@@ -108,6 +110,9 @@ namespace PainelAtalhos
                 {
                     try {
                         schedule = AlarmSchedule.Parse(input.Text, AlarmNow);
+                        updatingInput = true;
+                        input.Text = string.Join(" ", schedule.Punches.Select(p => p.ToString("HH:mm", CultureInfo.InvariantCulture)));
+                        updatingInput = false;
                         feedback.Text = "Alarmes ativos enquanto o DarkMacro estiver aberto.";
                         feedback.ForeColor = Theme.Accent;
                     }
@@ -127,6 +132,7 @@ namespace PainelAtalhos
                 punches[i].Text = schedule == null ? "—" : schedule.Punches[i].ToString("HH:mm");
                 punches[i].ForeColor = elapsed ? Theme.Accent : Theme.Text;
                 bool upcoming = schedule != null && !elapsed && highlightNext;
+                milestones[i].Text = elapsed ? "◆" : "●";
                 milestones[i].ForeColor = elapsed ? Theme.Accent : upcoming ? Theme.Text : Theme.Border;
                 if (upcoming) highlightNext = false;
             }

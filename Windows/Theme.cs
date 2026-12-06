@@ -15,6 +15,13 @@ namespace PainelAtalhos
             Accent = Color.FromArgb(145, 132, 255), Error = Color.FromArgb(255, 173, 181);
 
         public static Font Font(float size, bool bold = false) { return new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular); }
+        public static Font EmojiFont(float size, bool bold = false) { return new Font("Segoe UI Emoji", size, bold ? FontStyle.Bold : FontStyle.Regular); }
+        public static bool ContainsEmoji(string text)
+        {
+            if (text == null) return false;
+            foreach (char c in text) if (c >= 0xD800 && c <= 0xDBFF) return true;
+            return false;
+        }
         public static T Add<T>(Control parent, T control, int x, int y, int w, int h) where T : Control
         {
             control.Bounds = new Rectangle(x, y, w, h);
@@ -32,11 +39,13 @@ namespace PainelAtalhos
             button.Click += delegate { action(); };
             return button;
         }
-        public static TextBox Edit(Control parent, string label, int x, int y, int w, int h, bool multiline = false)
+        public static TextBox Edit(Control parent, string label, int x, int y, int w, int h, bool multiline = false, bool flattenPaste = false)
         {
             var frame = Add(parent, new EditFrame(), x, y, w, h);
-            var text = new TextBox { BackColor = Field, ForeColor = Text, AccessibleName = label, BorderStyle = BorderStyle.None,
-                Multiline = multiline, AutoSize = false, AcceptsReturn = multiline, ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None };
+            TextBox text = flattenPaste ? new FlattenPasteTextBox() : new TextBox();
+            text.BackColor = Field; text.ForeColor = Text; text.AccessibleName = label; text.BorderStyle = BorderStyle.None;
+            text.Multiline = multiline; text.AutoSize = false; text.AcceptsReturn = multiline;
+            text.ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None;
             if (multiline) text.HandleCreated += delegate { Native.SetWindowTheme(text.Handle, "DarkMode_Explorer", null); };
             text.Enter += delegate { frame.Invalidate(); };
             text.Leave += delegate { frame.Invalidate(); };
@@ -169,7 +178,7 @@ namespace PainelAtalhos
                     Theme.Text, flags);
             string summary = item.IsDestination ? "Seleção → " + item.Title :
                 (item.Body ?? "").Replace("\r", "").Replace('\n', ' ');
-            using (var summaryFont = Theme.Font(8))
+            using (var summaryFont = Theme.ContainsEmoji(summary) ? Theme.EmojiFont(8) : Theme.Font(8))
                 TextRenderer.DrawText(e.Graphics, summary, summaryFont, new Rectangle(textLeft, row.Y + half, textWidth, half - 2),
                     Theme.Muted, flags);
         }
