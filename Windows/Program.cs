@@ -76,10 +76,10 @@ namespace PainelAtalhos
                     if (icon.Width != 32 || icon.Height != 32)
                         throw new InvalidOperationException("Ícone do arquivo de configuração inválido.");
                 var installed = new Version(2, 1, 5, 0);
-                if (Updates.NewerVersion("{\"tag_name\":\"v2.1.5\"}", installed) != null ||
-                    Updates.NewerVersion("{\"tag_name\":\"v2.1.4\"}", installed) != null ||
-                    Updates.NewerVersion("{\"tag_name\":\"v2.1.6-beta\"}", installed) != null ||
-                    Updates.NewerVersion("{\"tag_name\":\"v2.1.6\"}", installed) != new Version(2, 1, 6, 0))
+                if (ReleaseMetadata.NewerVersion("{\"tag_name\":\"v2.1.5\"}", installed) != null ||
+                    ReleaseMetadata.NewerVersion("{\"tag_name\":\"v2.1.4\"}", installed) != null ||
+                    ReleaseMetadata.NewerVersion("{\"tag_name\":\"v2.1.6-beta\"}", installed) != null ||
+                    ReleaseMetadata.NewerVersion("{\"tag_name\":\"v2.1.6\"}", installed) != new Version(2, 1, 6, 0))
                     throw new InvalidOperationException("Falha ao comparar versões do GitHub.");
                 AlarmSchedule.Verify();
                 if (Native.NormalizeMouseAxis(-1920, -1920, 4480) != 7 ||
@@ -106,7 +106,7 @@ namespace PainelAtalhos
                 catch (InvalidDataException) { unsignedRejected = true; }
                 if (!unsignedRejected) throw new InvalidOperationException("Arquivo sem assinatura foi aceito.");
                 var settings = Settings.Defaults();
-                settings.Entries[1].Body = "Linha 1\r\n\r\n\n\nLinha 2, com acento e %.\n\nLinha 3";
+                settings.Entries[1].Body = Shortcut.NormalizeBody("Linha 1\r\n\r\n\n\nLinha 2, com acento e %.\n\nLinha 3");
                 settings.Entries[2].X = -40;
                 settings.Entries[2].Title = "Destino local";
                 settings.Validate();

@@ -25,6 +25,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="Core\**\*.cs;Tests\**\*.cs" />
+    <ProjectReference Include="Core\DarkMacro.Core.csproj" />
     <EmbeddedResource Include="Windows\AlarmClock.wav" LogicalName="AlarmClock.wav" />
     <EmbeddedResource Include="DarkSave.ico" LogicalName="DarkSave.ico" />
   </ItemGroup>

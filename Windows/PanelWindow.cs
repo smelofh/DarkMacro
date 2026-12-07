@@ -176,7 +176,7 @@ namespace PainelAtalhos
             body = Theme.MessageEditor(false);
             body.Dock = DockStyle.Fill;
             bodyFrame.Controls.Add(body);
-            Theme.Label(messages, "{saudacao}   {nome}   {seu-nome}", 0, 215, 446, 23, Theme.Muted, 8.5f);
+            Theme.Label(messages, "{saudacao}   {nome}   {seu_nome}", 0, 215, 446, 23, Theme.Muted, 8.5f);
 
             destination = Theme.Add(right, new Panel { BackColor = Theme.Card }, 20, 204, 446, 242);
             Theme.Label(destination, "Título (ou parte) da janela de destino", 0, 0, 446, 22, Theme.Muted);
@@ -528,8 +528,8 @@ namespace PainelAtalhos
                 key.Enabled = OwnerOf((int)(Keys.F1 + i)) == null;
                 key.MarkSelected(draft.Modifiers == 0 && draft.Key == key.Text);
             }
-            legacyKey.Text = draft.VirtualKey != Keys.None &&
-                (draft.Modifiers != 0 || draft.VirtualKey < Keys.F1 || draft.VirtualKey > Keys.F12) ?
+            legacyKey.Text = draft.VirtualKey != 0 &&
+                (draft.Modifiers != 0 || draft.VirtualKey < (int)Keys.F1 || draft.VirtualKey > (int)Keys.F12) ?
                 "Atalho salvo: " + draft.Caption : "";
         }
         Shortcut ReadDraft()

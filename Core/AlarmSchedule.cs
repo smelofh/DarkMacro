@@ -74,7 +74,7 @@ namespace PainelAtalhos
                     column.Add(cells[i]);
                 return new AlarmSchedule(ToPunches(column, now), now);
             }
-            List<ScheduleCell> planned;
+            List<ScheduleCell>? planned;
             if (!TryReadPairs(cells, out planned))
             {
                 var timed = new List<ScheduleCell>();
@@ -121,12 +121,13 @@ namespace PainelAtalhos
             return cells;
         }
 
-        private static bool TryReadPairs(List<ScheduleCell> cells, out List<ScheduleCell> planned)
+        private static bool TryReadPairs(List<ScheduleCell> cells,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out List<ScheduleCell>? planned)
         {
             planned = null;
             if (cells.Count < 16) return false;
             int bestScore = -1;
-            List<ScheduleCell> best = null;
+            List<ScheduleCell>? best = null;
             for (int offset = 0; offset < 2 && offset + 16 <= cells.Count; offset++)
             {
                 for (int orientation = 0; orientation < 2; orientation++)

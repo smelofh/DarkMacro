@@ -5,18 +5,20 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Windows.Forms;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PainelAtalhos
 {
     internal sealed class Shortcut
     {
-        public string Kind, Name, Key, Body, Title;
+        public string Kind = "", Name = "", Key = "", Body = "", Title = "";
         public int Modifiers, X, Y;
         public bool SendEnter = true, CustomName;
-        public bool IsDestination { get { return Kind == "chat"; } }
-        public Keys VirtualKey { get { return ParseKey(Key); } }
-        public int Binding { get { return (Modifiers << 16) | (int)VirtualKey; } }
+        [JsonIgnore] public bool IsDestination => Kind == "chat";
+        [JsonIgnore] public int VirtualKey => ParseKey(Key);
+        [JsonIgnore] public int Binding => (Modifiers << 16) | VirtualKey;
+        [JsonIgnore]
         public string Caption
         {
             get
@@ -36,11 +38,11 @@ namespace PainelAtalhos
             return Regex.Replace(text, @"\r\n|\r|\n", "\r\n");
         }
 
-        public bool UsesName { get { return (Body ?? "").Contains("{nome}"); } }
+        [JsonIgnore] public bool UsesName => Body.Contains("{nome}", StringComparison.Ordinal);
 
         internal static string MigrateGreeting(string text)
         {
-            return Regex.Replace(text, @"(?im)^Aqui é (?:o )?Sergio\b", "Aqui é o {seu-nome}");
+            return Regex.Replace(text, @"(?im)^Aqui é (?:o )?Sergio\b", "Aqui é o {seu_nome}");
         }
 
         public string Expand(string input, int hour, string attendant = "", bool firstNameOnly = false)
@@ -49,8 +51,11 @@ namespace PainelAtalhos
             var greeting = GreetingForHour(hour);
             string message = Body ?? "";
             if (Kind == "greeting") message = MigrateGreeting(message);
-            return Regex.Replace(message, @"\{(?:nome|saudação|saudacao|atendente|seu-nome)\}",
-                m => m.Value == "{nome}" ? name : m.Value == "{atendente}" || m.Value == "{seu-nome}" ? attendant : greeting);
+            return Regex.Replace(message, @"\{(?:nome|saudação|saudacao|atendente|seu[-_]nome)\}", m => m.Value switch {
+                "{nome}" => name,
+                "{atendente}" or "{seu-nome}" or "{seu_nome}" => attendant,
+                _ => greeting
+            });
         }
 
         static string FormatName(string input, bool firstNameOnly)
@@ -70,24 +75,19 @@ namespace PainelAtalhos
             return hour < 12 ? "Bom dia" : "Boa tarde";
         }
 
-        public static Keys ParseKey(string key)
+        internal const int FirstFunctionKey = 0x70, LastFunctionKey = 0x87;
+
+        public static int ParseKey(string key)
         {
-            if (String.IsNullOrEmpty(key)) return Keys.None;
-            if (Regex.IsMatch(key, @"^F(?:[1-9]|1\d|2[0-4])$")) return (Keys)Enum.Parse(typeof(Keys), key);
-            if (key.Length == 1 && key[0] >= 'A' && key[0] <= 'Z') return (Keys)key[0];
-            if (key.Length == 1 && key[0] >= '0' && key[0] <= '9') return (Keys)key[0];
-            switch (key)
-            {
-                case "Espaço": return Keys.Space;
-                case "Esc": return Keys.Escape;
-                case "Backspace": return Keys.Back;
-                case "PgUp": return Keys.PageUp;
-                case "PgDn": return Keys.PageDown;
-                case "Enter": case "Tab": case "Delete": case "Insert": case "Home":
-                case "End": case "Up": case "Down": case "Left": case "Right":
-                    return (Keys)Enum.Parse(typeof(Keys), key);
-                default: return Keys.None;
-            }
+            if (string.IsNullOrEmpty(key)) return 0;
+            if (Regex.IsMatch(key, @"^F(?:[1-9]|1[0-9]|2[0-4])$"))
+                return FirstFunctionKey + int.Parse(key.AsSpan(1), CultureInfo.InvariantCulture) - 1;
+            if (key.Length == 1 && key[0] is (>= 'A' and <= 'Z') or (>= '0' and <= '9')) return key[0];
+            return key switch {
+                "Backspace" => 0x08, "Tab" => 0x09, "Enter" => 0x0D, "Esc" => 0x1B, "Espaço" => 0x20,
+                "PgUp" => 0x21, "PgDn" => 0x22, "End" => 0x23, "Home" => 0x24, "Left" => 0x25,
+                "Up" => 0x26, "Right" => 0x27, "Down" => 0x28, "Insert" => 0x2D, "Delete" => 0x2E, _ => 0
+            };
         }
 
         public static Shortcut Destination(string name, string key, int modifiers)
@@ -109,7 +109,7 @@ namespace PainelAtalhos
         {
             return new Settings(new List<Shortcut> {
                 new Shortcut { Kind = "greeting", Name = "Saudação", Key = "F2",
-                    Body = "{saudação}, {nome}! Tudo bem?\r\nAqui é o {seu-nome}, vou te ajudar por aqui.\r\nPode deixar que já estou vendo isso com você, só um instante." },
+                    Body = "{saudacao}, {nome}! Tudo bem?\r\nAqui é o {seu_nome}, vou te ajudar por aqui.\r\nPode deixar que já estou vendo isso com você, só um instante." },
                 new Shortcut { Kind = "farewell", Name = "Despedida", Key = "F3",
                     Body = "Foi um prazer te ajudar hoje! Desejo ótimas rotas e muita proteção no seu dia.\r\n\r\nSe o meu atendimento resolveu sua dúvida, sua avaliação no app faz toda a diferença para o meu trabalho." },
                 Shortcut.Destination("Enviar seleção ao ChatGPT", "F4", 0)
@@ -122,15 +122,14 @@ namespace PainelAtalhos
             foreach (var entry in Entries)
             {
                 if (String.IsNullOrWhiteSpace(entry.Name)) throw new InvalidDataException("Preencha o nome.");
-                if (entry.VirtualKey == Keys.None || entry.Modifiers < 0 || entry.Modifiers > 15 ||
-                    (entry.VirtualKey < Keys.F1 || entry.VirtualKey > Keys.F24) && (entry.Modifiers & 11) == 0)
+                if (entry.VirtualKey == 0 || entry.Modifiers < 0 || entry.Modifiers > 15 ||
+                    (entry.VirtualKey < Shortcut.FirstFunctionKey || entry.VirtualKey > Shortcut.LastFunctionKey) && (entry.Modifiers & 11) == 0)
                     throw new InvalidDataException("Escolha uma tecla válida.");
                 if (entry.IsDestination) ValidateDestination(entry);
                 else if (String.IsNullOrWhiteSpace(entry.Body)) throw new InvalidDataException("Preencha o texto da mensagem.");
                 if (entry.Kind != "text" && entry.Kind != "chat" && entry.Kind != "greeting" && entry.Kind != "farewell")
                     throw new InvalidDataException("Tipo de macro desconhecido.");
-                string owner;
-                if (used.TryGetValue(entry.Binding, out owner))
+                if (used.TryGetValue(entry.Binding, out var owner))
                     throw new InvalidDataException(entry.Caption + " já está atribuído a “" + owner + "”.");
                 used.Add(entry.Binding, entry.Name);
             }
@@ -149,7 +148,7 @@ namespace PainelAtalhos
         internal const string FileExtension = ".dmacro";
         internal const string FileName = "darksave" + FileExtension;
         readonly string portable, local, legacyPortable, legacyLocal;
-        string writePath;
+        readonly string writePath;
         string? unprotectedFile;
         public SettingsStore(string folder, string localFolder)
         {
@@ -176,7 +175,8 @@ namespace PainelAtalhos
             var source = new[] { writePath, otherPath, legacyPortable, legacyLocal }.FirstOrDefault(File.Exists);
             if (source == null) return Settings.Defaults();
             Settings result;
-            try { result = Read(source); }
+            bool legacy;
+            try { result = Read(source, out legacy); }
             catch (Exception error)
             {
                 notice = "Configuração inválida. Exibindo os padrões. " + error.Message;
@@ -188,17 +188,52 @@ namespace PainelAtalhos
                 }
                 return Settings.Defaults();
             }
-            if (source != writePath)
+            if (legacy || source != writePath)
             {
-                try { Save(result); }
+                if (legacy)
+                {
+                    try { Backup(source, ".v1-v2.bak"); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        unprotectedFile = source;
+                        notice = "Configuração carregada sem migrar porque o backup falhou. " + error.Message;
+                        return result;
+                    }
+                }
+                try
+                {
+                    Save(result);
+                }
                 catch (Exception error) { notice = "Configuração carregada. Não foi possível criar " + FileName + ". " + error.Message; }
             }
             return result;
         }
 
-        public static Settings Read(string path)
+        public static Settings Read(string path) => Read(path, out _);
+
+        static Settings Read(string path, out bool legacy)
         {
-            var lines = File.ReadLines(path, Encoding.UTF8).Where(line => !string.IsNullOrWhiteSpace(line)).ToArray();
+            var contents = File.ReadAllText(path, Encoding.UTF8);
+            legacy = !contents.AsSpan().TrimStart().StartsWith("{", StringComparison.Ordinal);
+            if (legacy) return ReadLegacy(contents);
+            var document = JsonSerializer.Deserialize(contents, SettingsJson.Default.SettingsDocument);
+            if (document?.Version != 3 || document.Entries == null || document.Attendant == null)
+                throw new InvalidDataException("Versão da configuração JSON inválida ou desconhecida.");
+            foreach (var item in document.Entries)
+            {
+                if (item == null || item.Kind == null || item.Key == null || item.Name == null || item.Body == null || item.Title == null)
+                    throw new InvalidDataException("A configuração contém uma macro incompleta.");
+                if (item.IsDestination && !item.CustomName) item.Name = Shortcut.DestinationName(item.Title);
+            }
+            var settings = new Settings(document.Entries, document.Active, document.Attendant);
+            settings.Validate();
+            return settings;
+        }
+
+        static Settings ReadLegacy(string contents)
+        {
+            var lines = contents.Split('\n').Select(line => line.TrimEnd('\r'))
+                .Where(line => !string.IsNullOrWhiteSpace(line)).ToArray();
             if (lines.Length == 0) throw new InvalidDataException("Arquivo de configurações vazio.");
             bool legacy = lines[0] == "PainelAtalhos v1";
             if (!legacy && lines[0] != "PainelAtalhos v2\t0" && lines[0] != "PainelAtalhos v2\t1")
@@ -249,25 +284,19 @@ namespace PainelAtalhos
         public void Save(Settings settings)
         {
             if (unprotectedFile == writePath)
-                throw new IOException("Faça backup do arquivo de configuração inválido antes de salvá-lo.");
-            Directory.CreateDirectory(Path.GetDirectoryName(writePath));
+                throw new IOException("Faça backup do arquivo de configuração original antes de salvá-lo.");
+            settings.Validate();
+            Directory.CreateDirectory(Path.GetDirectoryName(writePath)!);
             var temp = writePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                using (var writer = new StreamWriter(temp, false, new UTF8Encoding(true)))
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    writer.WriteLine("PainelAtalhos v2\t" + (settings.Active ? "1" : "0"));
-                    if (settings.Attendant.Length > 0) writer.WriteLine("atendente\t" + Encode(settings.Attendant));
-                    foreach (var item in settings.Entries)
-                    {
-                        writer.WriteLine(String.Join("\t", item.Kind, Encode(item.Name),
-                            item.Modifiers.ToString(CultureInfo.InvariantCulture), item.Key,
-                            item.IsDestination ? String.Join("\t", Encode(item.Title),
-                                item.SendEnter ? (item.CustomName ? "1" : "") : "0",
-                                item.X.ToString(CultureInfo.InvariantCulture), item.Y.ToString(CultureInfo.InvariantCulture)) : Encode(item.Body)));
-                    }
+                    var document = new SettingsDocument(3, settings.Active, settings.Attendant, settings.Entries);
+                    JsonSerializer.Serialize(stream, document, SettingsJson.Default.SettingsDocument);
+                    stream.Flush(flushToDisk: true);
                 }
-                if (!Native.MoveFileEx(temp, writePath, 9)) throw new IOException("Não foi possível gravar a configuração.", Native.Error());
+                File.Move(temp, writePath, overwrite: true);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
@@ -283,7 +312,12 @@ namespace PainelAtalhos
             File.Copy(path, destination);
         }
 
-        static string Encode(string value) { return (value ?? "").Replace("%", "%25").Replace("\t", "%09").Replace("\r", "%0D").Replace("\n", "%0A"); }
         static string Decode(string value) { return value.Replace("%0A", "\n").Replace("%0D", "\r").Replace("%09", "\t").Replace("%25", "%"); }
     }
+
+    internal sealed record SettingsDocument(int Version, bool Active, string Attendant, List<Shortcut> Entries);
+
+    [JsonSourceGenerationOptions(IncludeFields = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+    [JsonSerializable(typeof(SettingsDocument))]
+    internal partial class SettingsJson : JsonSerializerContext { }
 }

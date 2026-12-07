@@ -30,7 +30,6 @@ namespace PainelAtalhos
         [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
         [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool MoveFileEx(string from, string to, uint flags);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
@@ -264,7 +263,7 @@ namespace PainelAtalhos
             settings.Validate();
             var next = new Dictionary<int, Registration>();
             var added = new List<Registration>();
-            bool needsHook = settings.Active && settings.Entries.Any(x => x.VirtualKey == Keys.F12);
+            bool needsHook = settings.Active && settings.Entries.Any(x => x.VirtualKey == (int)Keys.F12);
             bool addedHook = false;
             try
             {
@@ -281,7 +280,7 @@ namespace PainelAtalhos
                     {
                         Registration old;
                         int id = 0;
-                        if (entry.VirtualKey != Keys.F12)
+                        if (entry.VirtualKey != (int)Keys.F12)
                         {
                             if (registered.TryGetValue(entry.Binding, out old)) id = old.Id;
                             else
