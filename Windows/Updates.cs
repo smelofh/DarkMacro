@@ -159,7 +159,6 @@ namespace PainelAtalhos
                     if (parent != null && !parent.WaitForExit(30000))
                         throw new IOException("O DarkMacro continua em uso.");
                     Validate(staged, release);
-                    UpdateSignature.RequireSamePublisher(target, staged);
                     string backup = staged + ".bak";
                     ReplaceWithRetry(staged, target, backup);
                     try

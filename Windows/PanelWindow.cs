@@ -370,14 +370,6 @@ namespace PainelAtalhos
                     return;
                 }
                 string targetPath = Application.ExecutablePath;
-                try { await Task.Run(() => UpdateSignature.PublisherKey(targetPath), operation.Token); }
-                catch (InvalidDataException)
-                {
-                    if (!closing && !IsDisposed) Dialogs.UpdateNotice(this, "Atualização manual necessária",
-                        "Esta instalação não tem assinatura Authenticode. Baixe o novo DarkMacro.exe na página de versões do GitHub.");
-                    return;
-                }
-                if (closing || IsDisposed) return;
                 string version = latest.Version.ToString(latest.Version.Revision == 0 ? 3 : 4);
                 if (!Dialogs.UpdateNotice(this, "DarkMacro v" + version + " disponível",
                     "O programa será reiniciado após instalar a atualização. Depois de reabrir, cole novamente os horários da jornada.",
@@ -392,11 +384,7 @@ namespace PainelAtalhos
                 });
                 await Updates.DownloadAsync(latest, staged, progress, operation.Token);
                 if (closing || IsDisposed) return;
-                var helper = await Task.Run(() => {
-                    UpdateSignature.RequireSamePublisher(targetPath, staged);
-                    operation.Token.ThrowIfCancellationRequested();
-                    return Updates.PrepareInstaller(targetPath);
-                }, operation.Token);
+                var helper = await Task.Run(() => Updates.PrepareInstaller(targetPath), operation.Token);
                 if (closing || IsDisposed) return;
                 operation.Token.ThrowIfCancellationRequested();
                 if (busy || !await ConfirmDraft()) return;

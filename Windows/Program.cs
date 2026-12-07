@@ -70,7 +70,6 @@ namespace PainelAtalhos
             var folder = Path.Combine(Path.GetTempPath(), "PainelAtalhos-" + Guid.NewGuid().ToString("N"));
             var legacy = Path.Combine(folder, "PainelAtalhos.tsv");
             var configuration = Path.Combine(folder, SettingsStore.FileName);
-            var unsignedSample = Path.Combine(folder, "sem-assinatura.exe");
             try
             {
                 using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("DarkSave.ico")
@@ -115,11 +114,14 @@ namespace PainelAtalhos
                     throw new InvalidOperationException("Configuração inválida sem backup.");
                 File.Delete(configuration);
                 File.Delete(configuration + ".bak");
-                File.WriteAllBytes(unsignedSample, new byte[] { 0x4D, 0x5A });
-                bool unsignedRejected = false;
-                try { UpdateSignature.PublisherKey(unsignedSample); }
-                catch (InvalidDataException) { unsignedRejected = true; }
-                if (!unsignedRejected) throw new InvalidOperationException("Arquivo sem assinatura foi aceito.");
+                var executable = new FileInfo(Application.ExecutablePath);
+                var release = new ReleaseMetadata.Release(typeof(Program).Assembly.GetName().Version!,
+                    new Uri("about:blank"), Updates.Hash(executable.FullName), executable.Length);
+                Updates.Validate(executable.FullName, release);
+                bool wrongDigestRejected = false;
+                try { Updates.Validate(executable.FullName, release with { Sha256 = new string('0', 64) }); }
+                catch (InvalidDataException) { wrongDigestRejected = true; }
+                if (!wrongDigestRejected) throw new InvalidOperationException("Atualização com SHA-256 incorreto foi aceita.");
                 var settings = Settings.Defaults();
                 settings.Entries[1].Body = Shortcut.NormalizeBody("Linha 1\r\n\r\n\n\nLinha 2, com acento e %.\n\nLinha 3");
                 settings.Entries[2].X = -40;
@@ -160,7 +162,6 @@ namespace PainelAtalhos
                 if (File.Exists(configuration)) File.Delete(configuration);
                 if (File.Exists(configuration + ".bak")) File.Delete(configuration + ".bak");
                 if (File.Exists(legacy)) File.Delete(legacy);
-                if (File.Exists(unsignedSample)) File.Delete(unsignedSample);
                 if (Directory.Exists(folder)) Directory.Delete(folder);
             }
         }
