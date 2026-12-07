@@ -10,6 +10,7 @@ namespace PainelAtalhos
         readonly ToolTip tip = new ToolTip();
         bool available, hovered;
         int percent = -1;
+        public bool IsDownloading => percent >= 0;
 
         public UpdateButton()
         {
@@ -33,7 +34,8 @@ namespace PainelAtalhos
             percent = value;
             Width = value < 0 ? Height : Height * 4;
             Left = right - Width;
-            AccessibleDescription = value < 0 ? "" : "Baixando " + value + "%";
+            AccessibleDescription = value < 0 ? "" : "Atualização " + value + "%. Clique para cancelar.";
+            tip.SetToolTip(this, value < 0 ? AccessibleName : "Clique para cancelar a atualização");
             Invalidate();
         }
 

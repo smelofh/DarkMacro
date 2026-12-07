@@ -49,6 +49,7 @@ namespace PainelAtalhos
             var folder = Path.Combine(Path.GetTempPath(), "PainelAtalhos-" + Guid.NewGuid().ToString("N"));
             var legacy = Path.Combine(folder, "PainelAtalhos.tsv");
             var configuration = Path.Combine(folder, SettingsStore.FileName);
+            var unsignedSample = Path.Combine(folder, "sem-assinatura.exe");
             try
             {
                 using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("DarkSave.ico"))
@@ -63,6 +64,11 @@ namespace PainelAtalhos
                     throw new InvalidOperationException("Falha ao comparar versões do GitHub.");
                 AlarmSchedule.Verify();
                 Directory.CreateDirectory(folder);
+                File.WriteAllBytes(unsignedSample, new byte[] { 0x4D, 0x5A });
+                bool unsignedRejected = false;
+                try { UpdateSignature.PublisherKey(unsignedSample); }
+                catch (InvalidDataException) { unsignedRejected = true; }
+                if (!unsignedRejected) throw new InvalidOperationException("Arquivo sem assinatura foi aceito.");
                 var settings = Settings.Defaults();
                 settings.Entries[1].Body = "Linha 1\r\n\r\n\n\nLinha 2, com acento e %.\n\nLinha 3";
                 settings.Entries[2].X = -40;
@@ -102,6 +108,7 @@ namespace PainelAtalhos
             {
                 if (File.Exists(configuration)) File.Delete(configuration);
                 if (File.Exists(legacy)) File.Delete(legacy);
+                if (File.Exists(unsignedSample)) File.Delete(unsignedSample);
                 if (Directory.Exists(folder)) Directory.Delete(folder);
             }
         }

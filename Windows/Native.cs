@@ -38,12 +38,15 @@ namespace PainelAtalhos
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
         [DllImport("user32.dll")] static extern bool AttachThreadInput(uint caller, uint foreground, bool attach);
         [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+        [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
@@ -66,20 +69,49 @@ namespace PainelAtalhos
             DwmSetWindowAttribute(window, 34, ref border, 4);
         }
 
-        public static IntPtr FindWindow(string title, IntPtr excluded)
+        internal readonly record struct DestinationWindow(IntPtr Handle, uint ProcessId, string Title, string ProcessName)
         {
-            if (String.IsNullOrWhiteSpace(title)) return IntPtr.Zero;
+            public override string ToString() => $"{Title} — {ProcessName} (PID {ProcessId})";
+        }
+
+        public static List<DestinationWindow> FindWindows(string title, IntPtr excluded)
+        {
+            var matches = new List<DestinationWindow>();
+            if (String.IsNullOrWhiteSpace(title)) return matches;
             var buffer = new StringBuilder(1024);
-            IntPtr result = IntPtr.Zero;
             EnumWindows((window, _) => {
                 if (window == excluded || !IsWindowVisible(window)) return true;
                 buffer.Clear();
-                if (GetWindowText(window, buffer, buffer.Capacity) == 0 ||
-                    buffer.ToString().IndexOf(title, StringComparison.OrdinalIgnoreCase) < 0) return true;
-                result = window;
-                return false;
+                if (GetWindowText(window, buffer, buffer.Capacity) == 0) return true;
+                var caption = buffer.ToString();
+                if (!caption.Contains(title, StringComparison.OrdinalIgnoreCase) ||
+                    GetWindowThreadProcessId(window, out uint id) == 0 || id == Environment.ProcessId) return true;
+                try
+                {
+                    using var process = Process.GetProcessById((int)id);
+                    matches.Add(new DestinationWindow(window, id, caption, process.ProcessName));
+                }
+                catch (ArgumentException) { } // A janela fechou durante a enumeração.
+                catch (InvalidOperationException) { }
+                return true;
             }, IntPtr.Zero);
-            return result;
+            return matches;
+        }
+
+        internal static bool IsDestinationActive(DestinationWindow destination, string? expectedTitle = null)
+        {
+            if (GetForegroundWindow() != destination.Handle ||
+                GetWindowThreadProcessId(destination.Handle, out uint pid) == 0 || pid != destination.ProcessId)
+                return false;
+            if (expectedTitle == null) return true;
+            var title = new StringBuilder(1024);
+            return GetWindowText(destination.Handle, title, title.Capacity) != 0 &&
+                title.ToString().Contains(expectedTitle, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsDestinationPoint(DestinationWindow destination, System.Drawing.Point point)
+        {
+            return GetAncestor(WindowFromPoint(point), 2) == destination.Handle;
         }
 
         public static void Activate(IntPtr window)

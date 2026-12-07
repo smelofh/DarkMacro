@@ -10,6 +10,9 @@ namespace PainelAtalhos
         readonly bool[] handled = new bool[8];
         readonly bool[] reminded = new bool[8];
 
+        internal string FormattedPunches() => string.Join(" ", Array.ConvertAll(Punches,
+            punch => punch.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)));
+
         public struct AlarmEvent
         {
             public readonly int Index;
@@ -47,9 +50,21 @@ namespace PainelAtalhos
             }
         }
 
-        public static AlarmSchedule Parse(string text, DateTime now)
+        public static AlarmSchedule Parse(string text, DateTime now, bool? useSecondColumn = null)
         {
             var cells = ReadCells(text);
+            if (cells.Count > 16)
+                throw new FormatException("Há horários demais na colagem. Copie somente uma jornada.");
+            if (cells.Count == 16 && cells.TrueForAll(cell => cell.HasTime))
+            {
+                useSecondColumn ??= ReadColumnOrder(text);
+                if (useSecondColumn == null)
+                    throw new AmbiguousScheduleException();
+                var column = new List<ScheduleCell>(8);
+                for (int i = useSecondColumn.Value ? 1 : 0; i < cells.Count; i += 2)
+                    column.Add(cells[i]);
+                return new AlarmSchedule(ToPunches(column, now), now);
+            }
             List<ScheduleCell> planned;
             if (!TryReadPairs(cells, out planned))
             {
@@ -61,6 +76,22 @@ namespace PainelAtalhos
                 planned = timed;
             }
             return new AlarmSchedule(ToPunches(planned, now), now);
+        }
+
+        internal sealed class AmbiguousScheduleException : FormatException
+        {
+            public AmbiguousScheduleException() : base("Escolha a coluna dos horários previstos.") { }
+        }
+
+        static bool? ReadColumnOrder(string text)
+        {
+            var firstTime = CellPattern.Match(text);
+            var labels = Regex.Matches(text[..firstTime.Index], @"\b(previst[oa]s?|realizad[oa]s?)\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (labels.Count != 2) return null;
+            bool firstIsPlanned = labels[0].Value.StartsWith("previst", StringComparison.OrdinalIgnoreCase);
+            bool secondIsPlanned = labels[1].Value.StartsWith("previst", StringComparison.OrdinalIgnoreCase);
+            return firstIsPlanned == secondIsPlanned ? null : secondIsPlanned;
         }
 
         private static List<ScheduleCell> ReadCells(string text)
@@ -219,19 +250,19 @@ namespace PainelAtalhos
             return current == null || candidate.Time < current.Value.Time ? candidate : current.Value;
         }
 
-        public IEnumerable<AlarmEvent> TakeDue(DateTime now)
+        public IEnumerable<AlarmEvent> TakeDue(DateTime now, bool reportExpired = false)
         {
             for (int i = 0; i < 8; i++)
             {
                 if (!handled[i] && now >= AlertTime(i))
                 {
                     handled[i] = true;
-                    if (now < Punches[i]) yield return new AlarmEvent(i, false, AlertTime(i));
+                    if (reportExpired || now < Punches[i]) yield return new AlarmEvent(i, false, AlertTime(i));
                 }
                 if (HasReminder(i) && !reminded[i] && now >= ReminderTime(i))
                 {
                     reminded[i] = true;
-                    if (now < Punches[i]) yield return new AlarmEvent(i, true, ReminderTime(i));
+                    if (reportExpired || now < Punches[i]) yield return new AlarmEvent(i, true, ReminderTime(i));
                 }
             }
         }
@@ -239,6 +270,31 @@ namespace PainelAtalhos
         public static void Verify()
         {
             DateTime day = new DateTime(2026, 12, 5);
+            var pasted = Parse("teste 00:30 01:00 01:10 02:00 02:20 03:00 03:10 06:00 § sadfasfsa", day);
+            if (pasted.FormattedPunches() != "00:30 01:00 01:10 02:00 02:20 03:00 03:10 06:00")
+                throw new InvalidOperationException("O campo da escala deve exibir apenas os oito horários.");
+            const string bothColumns = "08:01 08:00 10:01 10:00 10:11 10:10 12:01 12:00 12:21 12:20 14:01 14:00 14:11 14:10 16:01 16:00";
+            try
+            {
+                Parse(bothColumns, day);
+                throw new InvalidOperationException("A escala ambígua foi aceita sem confirmação.");
+            }
+            catch (AmbiguousScheduleException) { }
+            if (Parse("Realizado Previsto " + bothColumns, day).Punches[0] != day.AddHours(8) ||
+                Parse(bothColumns, day, true).Punches[7] != day.AddHours(16) ||
+                Parse(bothColumns, day, false).Punches[0] != day.AddHours(8).AddMinutes(1))
+                throw new InvalidOperationException("A coluna de horários previstos foi interpretada incorretamente.");
+            try
+            {
+                Parse("07:00 " + bothColumns, day);
+                throw new InvalidOperationException("A colagem com horários excedentes foi aceita.");
+            }
+            catch (FormatException) { }
+            var resumed = Parse("08:00 10:00 10:10 12:00 12:20 14:00 14:10 16:00", day.AddHours(9));
+            var expired = new List<AlarmEvent>(resumed.TakeDue(day.AddHours(10).AddSeconds(1), reportExpired: true));
+            if (expired.Count != 2 || expired[0].Index != 1 || expired[0].Reminder || !expired[1].Reminder ||
+                new List<AlarmEvent>(resumed.TakeDue(day.AddHours(10).AddSeconds(2), reportExpired: true)).Count != 0)
+                throw new InvalidOperationException("Avisos vencidos da escala foram perdidos ou repetidos.");
             const string midnight = "00:00 01:10 01:20 02:00 02:20 03:00 03:10 06:00";
             var overnightStart = Parse(midnight, day.AddHours(23).AddMinutes(29));
             var overnightFirst = overnightStart.NextEvent();

@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -27,9 +29,9 @@ namespace PainelAtalhos
             return client;
         }
 
-        public static async Task<Release?> CheckAsync(Version installed)
+        public static async Task<Release?> CheckAsync(Version installed, CancellationToken cancellationToken)
         {
-            using (var response = await Redirectless.GetAsync(ReleasesUrl + "latest", HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+            using (var response = await Redirectless.GetAsync(ReleasesUrl + "latest", HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
             {
                 var location = response.Headers.Location;
                 if (location != null)
@@ -41,11 +43,11 @@ namespace PainelAtalhos
                 }
             }
 
-            using (var response = await Api.GetAsync(ApiUrl).ConfigureAwait(false))
+            using (var response = await Api.GetAsync(ApiUrl, cancellationToken).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
-                await using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var document = await JsonDocument.ParseAsync(stream).ConfigureAwait(false))
+                await using (var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
+                using (var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false))
                     return ReadRelease(document.RootElement, installed);
             }
         }
@@ -62,7 +64,9 @@ namespace PainelAtalhos
             {
                 if (!asset.TryGetProperty("name", out var name) || name.GetString() != "DarkMacro.exe" ||
                     !asset.TryGetProperty("browser_download_url", out var urlElement) ||
-                    !Uri.TryCreate(urlElement.GetString(), UriKind.Absolute, out var url))
+                    !Uri.TryCreate(urlElement.GetString(), UriKind.Absolute, out var url) ||
+                    url.Scheme != Uri.UriSchemeHttps || url.Host != "github.com" ||
+                    !url.AbsolutePath.StartsWith("/smelofh/DarkMacro/releases/download/", StringComparison.Ordinal))
                     continue;
 
                 if (!asset.TryGetProperty("digest", out var digestElement) || digestElement.ValueKind != JsonValueKind.String ||
@@ -118,37 +122,56 @@ namespace PainelAtalhos
             return Convert.ToHexString(sha.ComputeHash(input));
         }
 
-        internal static void Validate(string path, Release release)
+        internal static void Validate(string path, Release release, string? computedHash = null)
         {
             var info = FileVersionInfo.GetVersionInfo(path);
             if (new FileInfo(path).Length != release.Size ||
-                !string.Equals(Hash(path), release.Sha256, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(computedHash ?? Hash(path), release.Sha256, StringComparison.OrdinalIgnoreCase) ||
                 !Version.TryParse(info.FileVersion, out var installed) || Normalize(installed) != release.Version ||
                 info.ProductName != "DarkMacro")
                 throw new InvalidDataException("O executável recebido não corresponde à versão publicada.");
         }
 
-        internal static async Task DownloadAsync(Release release, string path, IProgress<int> progress)
+        internal static async Task DownloadAsync(Release release, string path, IProgress<int> progress, CancellationToken cancellationToken)
         {
-            using var response = await Download.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            idle.CancelAfter(TimeSpan.FromSeconds(20));
+            try { await DownloadCore(release, path, progress, idle).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("O download ficou 20 segundos sem resposta.");
+            }
+        }
+
+        static async Task DownloadCore(Release release, string path, IProgress<int> progress, CancellationTokenSource idle)
+        {
+            var token = idle.Token;
+            using var response = await Download.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            await using var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            if (response.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps)
+                throw new InvalidDataException("A atualização exige uma conexão HTTPS.");
+            idle.CancelAfter(TimeSpan.FromSeconds(20));
+            await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[65536];
             long total = 0;
             int count, previous = -1;
-            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
             {
-                while ((count = await input.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+                while ((count = await input.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
                 {
+                    idle.CancelAfter(TimeSpan.FromSeconds(20));
                     total += count;
                     if (total > release.Size) throw new InvalidDataException("Download maior que o esperado.");
-                    await output.WriteAsync(buffer.AsMemory(0, count)).ConfigureAwait(false);
+                    digest.AppendData(buffer, 0, count);
+                    await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
                     int percent = (int)(100 * total / release.Size);
                     if (percent != previous) progress.Report(percent);
                     previous = percent;
                 }
             }
-            Validate(path, release);
+            token.ThrowIfCancellationRequested();
+            Validate(path, release, Convert.ToHexString(digest.GetHashAndReset()));
         }
 
         internal static string Stage(string target, Guid id)
@@ -156,7 +179,7 @@ namespace PainelAtalhos
             return Path.Combine(Path.GetDirectoryName(target)!, ".darkmacro-" + id.ToString("N") + ".tmp");
         }
 
-        internal static void StartInstaller(string target, Guid id, Release release)
+        internal static string PrepareInstaller(string target)
         {
             string hash = Hash(target);
             string folder = Path.Combine(Path.GetTempPath(), "DarkMacro", hash);
@@ -165,6 +188,11 @@ namespace PainelAtalhos
             try { File.Copy(target, helper, false); }
             catch (IOException) { if (!File.Exists(helper)) throw; }
             if (Hash(helper) != hash) throw new IOException("Não foi possível preparar o atualizador.");
+            return helper;
+        }
+
+        internal static void StartInstaller(string helper, string target, Guid id, Release release)
+        {
             using var parent = Process.GetCurrentProcess();
             var start = new ProcessStartInfo(helper) { UseShellExecute = false };
             start.ArgumentList.Add("--instalar");
@@ -194,6 +222,7 @@ namespace PainelAtalhos
                     if (parent != null && !parent.WaitForExit(30000))
                         throw new IOException("O DarkMacro continua em uso.");
                     Validate(staged, release);
+                    UpdateSignature.RequireSamePublisher(target, staged);
                     string backup = staged + ".bak";
                     ReplaceWithRetry(staged, target, backup);
                     try

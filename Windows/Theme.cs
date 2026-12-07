@@ -74,13 +74,18 @@ namespace PainelAtalhos
 
     internal sealed class EditFrame : Panel
     {
-        public bool Invalid { get; set; }
-        public EditFrame() { BackColor = Theme.Field; DoubleBuffered = true; }
+        readonly bool highlightFocus;
+        public EditFrame(bool highlightFocus = true)
+        {
+            this.highlightFocus = highlightFocus;
+            BackColor = Theme.Field;
+            DoubleBuffered = true;
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(Parent.BackColor);
             Theme.Rounded(e.Graphics, ClientRectangle, 8, Theme.Field,
-                Invalid ? Theme.Error : ContainsFocus ? Theme.Accent : Theme.Border);
+                highlightFocus && ContainsFocus ? Theme.Accent : Theme.Border);
             base.OnPaint(e);
         }
     }

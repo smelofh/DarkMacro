@@ -49,6 +49,30 @@ namespace PainelAtalhos
                 return dialog.ShowDialog(owner);
             }
         }
+
+        internal static Native.DestinationWindow? SelectDestination(Form owner, List<Native.DestinationWindow> windows)
+        {
+            using var dialog = new Form {
+                Text = "Escolher janela de destino", ClientSize = new Size(600, 272),
+                StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false,
+                BackColor = Theme.Canvas
+            };
+            var list = Theme.Add(dialog, new ListBox {
+                AccessibleName = "Janelas correspondentes", BackColor = Theme.Field,
+                ForeColor = Theme.Text, IntegralHeight = false
+            }, 20, 18, 560, 176);
+            foreach (var window in windows) list.Items.Add(window);
+            var choose = Theme.Button(dialog, "Selecionar", 460, 214, 120, 40,
+                () => dialog.DialogResult = DialogResult.OK, true);
+            choose.Enabled = false;
+            list.SelectedIndexChanged += (_, _) => choose.Enabled = list.SelectedIndex >= 0;
+            dialog.AcceptButton = choose;
+            dialog.CancelButton = Theme.Button(dialog, "Cancelar", 324, 214, 120, 40,
+                () => dialog.DialogResult = DialogResult.Cancel);
+            DarkChrome.Attach(dialog);
+            return dialog.ShowDialog(owner) == DialogResult.OK && list.SelectedItem is Native.DestinationWindow destination
+                ? destination : null;
+        }
     }
     internal sealed class PreviewWindow : Form
     {

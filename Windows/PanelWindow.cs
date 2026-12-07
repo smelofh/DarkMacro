@@ -12,6 +12,7 @@ namespace PainelAtalhos
         readonly SettingsStore store;
         Settings settings;
         readonly Hotkeys hotkeys;
+        readonly Dictionary<string, Native.DestinationWindow> destinations = new(StringComparer.OrdinalIgnoreCase);
         readonly ShortcutList list = new ShortcutList();
         readonly Label status, activity, horizontalOffset, verticalOffset, legacyKey;
         readonly TextBox name, target;
@@ -22,13 +23,14 @@ namespace PainelAtalhos
         readonly AlarmPanel alarms;
         readonly UpdateButton update;
         bool checkingUpdates, requestedUpdateResult;
+        CancellationTokenSource updateOperation;
         readonly Panel messages, destination;
         Shortcut draft;
         int selected = -1;
         bool syncing, busy, closing, installing;
         Form preview;
         Action saveAttendant;
-        readonly System.Windows.Forms.Timer greetingTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        readonly System.Windows.Forms.Timer greetingTimer = new System.Windows.Forms.Timer { Interval = 15000 };
         enum Section { Macros, Alarms }
 
         public PanelWindow(SettingsStore store, Settings settings, string notice)
@@ -58,7 +60,10 @@ namespace PainelAtalhos
             var section = Theme.Label(this, "Suas macros", 226, 18, 510, 34, size: 17, bold: true);
             var subtitle = Theme.Label(this, "", 226, 54, 493, 22, Theme.Muted);
             update = Theme.Add(this, new UpdateButton(), 939, 614, 36, 36);
-            update.Click += delegate { CheckUpdates(true); };
+            update.Click += delegate {
+                if (updateOperation != null && update.IsDownloading) updateOperation.Cancel();
+                else CheckUpdates(true);
+            };
 
             var left = Theme.Add(this, new Card(), 224, 88, 250, 514);
             var right = Theme.Add(this, new Card(), 490, 88, 486, 514);
@@ -134,9 +139,9 @@ namespace PainelAtalhos
 
             messages = Theme.Add(right, new Panel { BackColor = Theme.Card }, 20, 204, 446, 242);
             Theme.Label(messages, "Mensagem", 0, 0, 446, 22, Theme.Muted);
-            var bodyFrame = Theme.Add(messages, new EditFrame(), 0, 26, 446, 181);
+            var bodyFrame = Theme.Add(messages, new EditFrame(highlightFocus: false), 0, 26, 446, 181);
             bodyFrame.Padding = new Padding(11, 9, 6, 8);
-            body = new EmojiTextBox(false) { Dock = DockStyle.Fill };
+            body = new EmojiTextBox(false) { Dock = DockStyle.Fill, AccessibleName = "Mensagem" };
             bodyFrame.Controls.Add(body);
             Theme.Label(messages, "{saudacao}   {nome}   {seu-nome}", 0, 215, 446, 23, Theme.Muted, 8.5f);
 
@@ -270,12 +275,14 @@ namespace PainelAtalhos
             requestedUpdateResult |= manual;
             if (checkingUpdates) return;
             checkingUpdates = true;
+            using var operation = new CancellationTokenSource();
+            updateOperation = operation;
             bool accepted = false;
             string? staged = null;
             try
             {
                 var installed = typeof(PanelWindow).Assembly.GetName().Version;
-                var latest = await Updates.CheckAsync(installed);
+                var latest = await Updates.CheckAsync(installed, operation.Token);
                 if (closing || IsDisposed) return;
                 update.SetAvailable(latest != null);
                 if (!requestedUpdateResult) return;
@@ -289,21 +296,36 @@ namespace PainelAtalhos
                 if (!Dialogs.UpdateNotice(this, "DarkMacro v" + version + " disponível",
                     "O programa será reiniciado após instalar a atualização. Depois de reabrir, cole novamente os horários da jornada.",
                     true)) return;
-                accepted = true;
                 string targetPath = Application.ExecutablePath;
+                accepted = true;
+                await Task.Run(() => UpdateSignature.PublisherKey(targetPath), operation.Token);
+                if (closing || IsDisposed) return;
                 var id = Guid.NewGuid();
                 staged = Updates.Stage(targetPath, id);
                 update.SetProgress(0);
+                update.Enabled = true;
                 var progress = new Progress<int>(percent => {
                     if (!closing && !IsDisposed && accepted) update.SetProgress(percent);
                 });
-                await Updates.DownloadAsync(latest, staged, progress);
+                await Updates.DownloadAsync(latest, staged, progress, operation.Token);
                 if (closing || IsDisposed) return;
+                var helper = await Task.Run(() => {
+                    UpdateSignature.RequireSamePublisher(targetPath, staged);
+                    operation.Token.ThrowIfCancellationRequested();
+                    return Updates.PrepareInstaller(targetPath);
+                }, operation.Token);
+                if (closing || IsDisposed) return;
+                operation.Token.ThrowIfCancellationRequested();
                 if (!ConfirmDraft()) return;
-                Updates.StartInstaller(targetPath, id, latest);
+                operation.Token.ThrowIfCancellationRequested();
+                Updates.StartInstaller(helper, targetPath, id, latest);
                 installing = true;
                 staged = null;
                 Close();
+            }
+            catch (OperationCanceledException) when (operation.IsCancellationRequested)
+            {
+                if (!closing && !IsDisposed) Report("Atualização cancelada.");
             }
             catch (Exception error)
             {
@@ -316,6 +338,7 @@ namespace PainelAtalhos
                 if (staged != null)
                     try { File.Delete(staged); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 accepted = false;
+                updateOperation = null;
                 requestedUpdateResult = checkingUpdates = false;
                 if (!closing && !IsDisposed) { update.SetProgress(-1); update.Enabled = true; }
             }
@@ -335,6 +358,7 @@ namespace PainelAtalhos
                 return;
             }
             closing = true;
+            updateOperation?.Cancel();
             hotkeys.Dispose();
             base.OnFormClosing(e);
         }
@@ -518,11 +542,16 @@ namespace PainelAtalhos
                 var entry = ReadDraft();
                 if (!entry.IsDestination) { Preview(entry, null); return; }
                 Settings.ValidateDestination(entry);
-                var window = Native.FindWindow(entry.Title, Handle);
-                if (window == IntPtr.Zero) throw new InvalidOperationException("Abra a janela de destino para testar a posição.");
-                var point = DestinationPoint(entry, window);
-                Native.Activate(window);
-                Native.SetCursorPos(point.X, point.Y);
+                var matches = Native.FindWindows(entry.Title, Handle);
+                if (matches.Count == 0) throw new InvalidOperationException("Abra a janela de destino para testar a posição.");
+                var chosen = matches.Count == 1 ? matches[0] : Dialogs.SelectDestination(this, matches);
+                if (chosen == null) return;
+                var point = DestinationPoint(entry, chosen.Value.Handle);
+                Native.Activate(chosen.Value.Handle);
+                if (!Native.IsDestinationActive(chosen.Value))
+                    throw new InvalidOperationException("Não foi possível ativar a janela de destino.");
+                if (!Native.SetCursorPos(point.X, point.Y)) throw Native.Error();
+                destinations[entry.Title] = chosen.Value;
                 Report("Posição conferida. Salve para usar esses ajustes na macro.");
             });
         }
@@ -547,7 +576,7 @@ namespace PainelAtalhos
                     if (entry.IsDestination) Report("Macro detectada · " + entry.Caption + ". Use Testar posição para conferir o destino.");
                     else Preview(entry, entry.Caption);
                 }
-                else if (entry.IsDestination) await SendSelection(entry);
+                else if (entry.IsDestination) await SendSelection(entry, active);
                 else
                 {
                     var input = entry.UsesName ? await MacroClipboard.ReadText() : "";
@@ -568,37 +597,67 @@ namespace PainelAtalhos
             }
             finally { busy = false; }
         }
-        async Task SendSelection(Shortcut entry)
+        Native.DestinationWindow ResolveDestination(string title)
         {
+            var matches = Native.FindWindows(title, Handle);
+            if (destinations.TryGetValue(title, out var previous))
+            {
+                foreach (var candidate in matches)
+                    if (candidate.Handle == previous.Handle && candidate.ProcessId == previous.ProcessId)
+                        return candidate;
+                throw new InvalidOperationException("O destino selecionado mudou. Use Testar posição para escolher a janela novamente.");
+            }
+            if (matches.Count == 1)
+            {
+                destinations[title] = matches[0];
+                return matches[0];
+            }
+            if (matches.Count == 0)
+                throw new InvalidOperationException("Abra a janela “" + title + "” antes de usar a macro.");
+            throw new InvalidOperationException("Mais de uma janela corresponde ao título. Use Testar posição para escolher o destino.");
+        }
+
+        async Task SendSelection(Shortcut entry, IntPtr source)
+        {
+            var destination = ResolveDestination(entry.Title);
+            if (!CanSend(source)) return;
             uint beforeCopy = MacroClipboard.GetClipboardSequenceNumber();
             Native.Press(Keys.C, true);
             var until = System.Diagnostics.Stopwatch.StartNew();
             while (MacroClipboard.GetClipboardSequenceNumber() == beforeCopy && until.ElapsedMilliseconds < 1500)
             {
-                if (closing || !settings.Active) return;
+                if (!CanSend(source)) return;
                 await Task.Delay(25);
             }
-            if (closing || !settings.Active) return;
+            if (!CanSend(source)) return;
             if (MacroClipboard.GetClipboardSequenceNumber() == beforeCopy)
                 throw new InvalidOperationException("Não foi possível copiar o texto selecionado.");
+            uint copied = MacroClipboard.GetClipboardSequenceNumber();
             string text = await MacroClipboard.ReadText();
-            if (closing || !settings.Active) return;
+            if (!CanSend(source) || MacroClipboard.GetClipboardSequenceNumber() != copied) return;
             if (text.Length == 0) throw new InvalidOperationException("A seleção copiada não contém texto.");
-            var window = Native.FindWindow(entry.Title, Handle);
-            if (window == IntPtr.Zero) throw new InvalidOperationException("Abra a janela “" + entry.Title + "” antes de usar a macro.");
-            Native.Activate(window);
-            await Task.Delay(400);
-            if (closing || !settings.Active) return;
-            if (Native.GetForegroundWindow() != window) throw new InvalidOperationException("A janela de destino perdeu o foco antes do clique.");
-            var point = DestinationPoint(entry, window);
+            Native.Activate(destination.Handle);
+            until.Restart();
+            while (!Native.IsDestinationActive(destination))
+            {
+                if (!CanSend(source)) return;
+                if (until.ElapsedMilliseconds >= 400)
+                    throw new InvalidOperationException("Não foi possível ativar a janela de destino.");
+                await Task.Delay(20);
+            }
+            if (!CanSend(destination.Handle)) return;
+            var point = DestinationPoint(entry, destination.Handle);
+            if (!Native.IsDestinationPoint(destination, point))
+                throw new InvalidOperationException("O ponto configurado está coberto por outra janela.");
             Native.Click(point.X, point.Y);
-            await Task.Delay(160);
-            if (!CanSend(window)) return;
-            await MacroClipboard.WriteText(text);
-            if (!CanSend(window)) return;
+            if (!Native.IsDestinationActive(destination, entry.Title) ||
+                MacroClipboard.GetClipboardSequenceNumber() != copied) return;
             Native.Press(Keys.V, true);
+            if (!entry.SendEnter) return;
             await Task.Delay(160);
-            if (entry.SendEnter && CanSend(window)) Native.Press(Keys.Enter);
+            if (CanSend(destination.Handle) && Native.IsDestinationActive(destination, entry.Title) &&
+                MacroClipboard.GetClipboardSequenceNumber() == copied)
+                Native.Press(Keys.Enter);
         }
         bool CanSend(IntPtr targetWindow) { return !closing && settings.Active && Native.GetForegroundWindow() == targetWindow; }
         internal static Point DestinationPoint(Shortcut entry, IntPtr hwnd)

@@ -6,11 +6,12 @@ Caminho do executável produzido.
 #>
 [CmdletBinding()]
 param([string]$Saida = (Join-Path $PSScriptRoot 'DarkMacro.exe'),
-      [System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificado)
+      [System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificado,
+      [switch]$SemCompressao)
 
 $ErrorActionPreference = 'Stop'
 $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
-if (!$dotnet) { throw 'O SDK do .NET 8 não foi encontrado. Instale-o em https://dotnet.microsoft.com/download.' }
+if (!$dotnet) { throw 'O SDK do .NET 10 não foi encontrado. Instale-o em https://dotnet.microsoft.com/download.' }
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Saida)
 if ([IO.Path]::GetExtension($destination) -ne '.exe' -or
     !(Test-Path -LiteralPath ([IO.Path]::GetDirectoryName($destination)) -PathType Container)) {
@@ -24,9 +25,10 @@ $null = New-Item -ItemType Directory -Path $stage
 $candidate = Join-Path $stage 'DarkMacro.exe'
 $report = Join-Path $stage 'verificacao.log'
 try {
+    $compressao = (!$SemCompressao).ToString().ToLowerInvariant()
     & dotnet publish $project -c Release -r win-x64 --self-contained true -o $stage `
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-        -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false
+        "-p:EnableCompressionInSingleFile=$compressao" -p:DebugType=None -p:DebugSymbols=false
     if ($LASTEXITCODE -ne 0) { throw "Falha na publicação. Código $LASTEXITCODE." }
     if (!(Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'O executável publicado não foi encontrado.' }
 

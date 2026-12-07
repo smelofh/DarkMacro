@@ -35,8 +35,6 @@ namespace PainelAtalhos
             bar.MouseDown += drag;
             bar.Paint += delegate(object sender, PaintEventArgs e) {
                 if (window.Icon != null) e.Graphics.DrawIcon(window.Icon, new Rectangle(10, 8, 16, 16));
-                using (var pen = new Pen(Theme.Border))
-                    e.Graphics.DrawLine(pen, 0, bar.Height - 1, bar.Width, bar.Height - 1);
             };
             if (minimize)
                 AddButton(bar, "−", "Minimizar", bar.Width - controlsWidth, () => window.WindowState = FormWindowState.Minimized);
@@ -48,8 +46,8 @@ namespace PainelAtalhos
 
         static void AddButton(Control bar, string symbol, string name, int left, Action action)
         {
-            var button = Theme.Add(bar, new CaptionButton { Text = symbol, AccessibleName = name }, left, 0, 44, 31);
-            button.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            var button = Theme.Add(bar, new CaptionButton { Text = symbol, AccessibleName = name }, left, 0, 44, bar.Height);
+            button.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right;
             button.Click += delegate { action(); };
         }
 

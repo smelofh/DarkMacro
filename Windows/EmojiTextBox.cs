@@ -1,6 +1,5 @@
 using System;
 using System.Windows;
-using System.Windows.Controls.Primitives;
 using System.Windows.Forms.Integration;
 using System.Windows.Media;
 
@@ -30,6 +29,7 @@ namespace PainelAtalhos
             }
             else
             {
+                BackColor = Theme.Field;
                 var editor = new Emoji.Wpf.RichTextBox {
                     IsReadOnly = false,
                     FontSize = 13,
@@ -37,7 +37,7 @@ namespace PainelAtalhos
                     Background = Brush(Theme.Field),
                     BorderThickness = new Thickness(0),
                     Padding = new Thickness(3, 4, 3, 4),
-                    VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Hidden,
                     HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Disabled
                 };
                 inner = editor;
