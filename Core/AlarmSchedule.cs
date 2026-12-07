@@ -50,15 +50,6 @@ namespace PainelAtalhos
             }
         }
 
-        internal static AlarmSchedule? Restore(DateTime[] punches, DateTime now)
-        {
-            if (punches.Length != 8 || punches[^1] <= now || punches[^1] - punches[0] >= TimeSpan.FromDays(1))
-                return null;
-            for (int index = 1; index < punches.Length; index++)
-                if (punches[index] <= punches[index - 1]) return null;
-            return new AlarmSchedule(punches, now);
-        }
-
         public static AlarmSchedule Parse(string text, DateTime now, bool? useSecondColumn = null)
         {
             var cells = ReadCells(text);

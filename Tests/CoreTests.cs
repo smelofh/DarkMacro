@@ -34,8 +34,24 @@ public sealed class CoreTests : IDisposable
         Assert.Empty(notice);
         Assert.Equal(active, result.Active);
         Assert.Equal("Oi\tJoão", Assert.Single(result.Entries).Body);
-        Assert.Equal(original, File.ReadAllText(SettingsPath + ".v1-v2.bak"));
+        Assert.False(File.Exists(SettingsPath + ".v1-v2.bak"));
         Assert.StartsWith("{", File.ReadAllText(SettingsPath));
+    }
+
+    [Fact]
+    public void RemovesAnExistingMigrationBackupOnlyWhenConfigurationIsValid()
+    {
+        var store = new SettingsStore(folder, folder);
+        string migrationBackup = SettingsPath + ".v1-v2.bak";
+        File.WriteAllText(migrationBackup, "PainelAtalhos v2\t0");
+        File.WriteAllText(SettingsPath, "{inválido");
+        _ = store.Load(out _);
+        Assert.True(File.Exists(migrationBackup));
+        store.Save(Settings.Defaults());
+        _ = store.Load(out var notice);
+        Assert.Empty(notice);
+        Assert.False(File.Exists(migrationBackup));
+        Assert.True(File.Exists(SettingsPath + ".bak"));
     }
 
     [Fact]
@@ -115,17 +131,6 @@ public sealed class CoreTests : IDisposable
                 events += schedule.TakeDue(next.Time).Count();
             Assert.Equal(12, events);
         }
-    }
-
-    [Fact]
-    public void RestoresOriginalNightShiftDatesAndDiscardsExpiredSchedule()
-    {
-        var schedule = AlarmSchedule.Parse("22:00 23:00 23:15 00:30 01:00 02:00 02:15 05:00", Day.AddHours(21));
-        var resumed = AlarmSchedule.Restore(schedule.Punches, Day.AddDays(1).AddHours(1));
-        Assert.NotNull(resumed);
-        Assert.Equal(Day, resumed.Punches[0].Date);
-        Assert.Equal(Day.AddDays(1), resumed.Punches[^1].Date);
-        Assert.Null(AlarmSchedule.Restore(schedule.Punches, Day.AddDays(1).AddHours(5)));
     }
 
     [Fact]

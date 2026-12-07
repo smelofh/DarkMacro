@@ -16,7 +16,7 @@
     <Copyright>Sergio Melo</Copyright>
     <Description>Macros e alarmes da jornada para Windows.</Description>
     <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <PublishReadyToRun>true</PublishReadyToRun>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -27,6 +27,7 @@
   <ItemGroup>
     <Compile Remove="Core\**\*.cs;Tests\**\*.cs" />
     <ProjectReference Include="Core\DarkMacro.Core.csproj" />
+    <PackageReference Include="Scintilla5.NET" Version="7.1.1" ExcludeAssets="build;buildTransitive" />
     <EmbeddedResource Include="Windows\AlarmClock.wav" LogicalName="AlarmClock.wav" />
     <EmbeddedResource Include="DarkSave.ico" LogicalName="DarkSave.ico" />
   </ItemGroup>

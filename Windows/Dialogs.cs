@@ -92,7 +92,7 @@ namespace PainelAtalhos
             Theme.Label(this, String.IsNullOrWhiteSpace(entry.Name) ? "Nova mensagem" : entry.Name, 20, 12, 550, 34, size: 16, bold: true);
             Theme.Label(this, fromKey == null ? "Prévia do texto em edição" : "Macro detectada · " + fromKey, 20, 50, 550, 24, Theme.Muted);
             int y = 89;
-            TextBox? example = null;
+            ColorMessageEditor? example = null;
             if (entry.UsesName)
             {
                 Theme.Label(this, "Nome para simular", 20, y, 550, 22, Theme.Muted);
@@ -112,10 +112,15 @@ namespace PainelAtalhos
                 y += 80;
             }
             Theme.Label(this, "Resultado", 20, y, 550, 22, Theme.Muted);
-            var output = Theme.MessageEditor(true);
+            var output = ColorMessageEditor.Create("Resultado");
+            output.Dock = DockStyle.None;
             output.Bounds = new Rectangle(20, y + 24, 550, 146);
             this.Controls.Add(output);
-            Action update = () => output.Text = entry.Expand(example == null ? "" : example.Text, currentHour(), attendant, firstNameOnly);
+            Action update = () => {
+                output.ReadOnly = false;
+                output.Text = entry.Expand(example == null ? "" : example.Text, currentHour(), attendant, firstNameOnly);
+                output.ReadOnly = true;
+            };
             if (example != null) example.TextChanged += delegate { update(); };
             update();
             CancelButton = Theme.Button(this, "Fechar", 462, y + 182, 108, 34, Close, true);

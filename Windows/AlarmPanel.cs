@@ -20,9 +20,7 @@ namespace PainelAtalhos
         readonly Label currentTime, currentDate, clockWarning;
         readonly Button clear, firstColumn, secondColumn;
         NtpClock? networkClock;
-        readonly string schedulePath;
         bool syncingClock, syncAgain;
-        bool savingSchedule, scheduleEdited;
         readonly System.Diagnostics.Stopwatch syncTimer = System.Diagnostics.Stopwatch.StartNew();
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
@@ -34,18 +32,19 @@ namespace PainelAtalhos
         readonly Queue<AlarmSchedule.AlarmEvent> pending = new Queue<AlarmSchedule.AlarmEvent>();
         readonly Stream? sound = typeof(AlarmPanel).Assembly.GetManifestResourceStream("AlarmClock.wav");
         readonly SoundPlayer player;
-        readonly TextBox input;
+        readonly ColorMessageEditor input;
         float ringProgress;
         string? lastCountdown;
+        int lastClockHour = -1;
         public event Action? AlarmRaised;
         public event Action<string, string>? AlarmNotification;
         public event Action<string>? CountdownChanged;
+        public event Action? ClockHourChanged;
         public bool RequiresSync { get; private set; }
         const string Guide = "Cole os horários da folha de ponto para ativar os alarmes.";
 
-        public AlarmPanel(string localFolder)
+        public AlarmPanel()
         {
-            schedulePath = Path.Combine(localFolder, "DarkMacro", "jornada.txt");
             player = new SoundPlayer(sound);
             DoubleBuffered = true;
             BackColor = Theme.Canvas;
@@ -56,23 +55,22 @@ namespace PainelAtalhos
             }, 20, 47, 712, 40);
             inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 95));
-            var pasteInput = (FlattenPasteTextBox)Theme.Edit(inputRow, "Horários do Workspace", 0, 0, 611, 40, false, true);
+            var pasteInput = Theme.Edit(inputRow, "Horários do Workspace", 0, 0, 611, 40);
             pasteInput.Parent!.Margin = new Padding(0, 0, 6, 0);
             pasteInput.Parent.Dock = DockStyle.Fill;
             input = pasteInput;
-            pasteInput.TextPasted += async () => await LoadSchedule();
-            input.KeyDown += async (_, e) => {
+            pasteInput.TextPasted += () => LoadSchedule();
+            input.KeyDown += (_, e) => {
                 if (e.KeyCode != Keys.Enter || input.ReadOnly) return;
                 e.SuppressKeyPress = true;
-                await LoadSchedule();
+                LoadSchedule();
             };
-            firstColumn = Theme.Button(form, "1ª coluna", 520, 9, 100, 30, async () => await LoadSchedule(false));
-            secondColumn = Theme.Button(form, "2ª coluna", 632, 9, 100, 30, async () => await LoadSchedule(true));
+            firstColumn = Theme.Button(form, "1ª coluna", 520, 9, 100, 30, () => LoadSchedule(false));
+            secondColumn = Theme.Button(form, "2ª coluna", 632, 9, 100, 30, () => LoadSchedule(true));
             firstColumn.Visible = secondColumn.Visible = false;
             input.TextChanged += (_, _) => firstColumn.Visible = secondColumn.Visible = false;
-            clear = Theme.Button(inputRow, "Limpar", 0, 0, 83, 36, async () => {
-                if (!await SaveSchedule(null)) return;
-                input.Clear();
+            clear = Theme.Button(inputRow, "Limpar", 0, 0, 83, 36, () => {
+                ShowScheduleText("");
                 schedule = null;
                 pending.Clear();
                 alarmTimer.Stop();
@@ -138,74 +136,28 @@ namespace PainelAtalhos
             SystemEvents.TimeChanged += TimeChanged;
         }
 
-        internal async Task RestoreSchedule()
-        {
-            try
-            {
-                var punches = await Task.Run(() => File.Exists(schedulePath)
-                    ? Array.ConvertAll(File.ReadAllLines(schedulePath),
-                        line => DateTime.ParseExact(line, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind))
-                    : Array.Empty<DateTime>());
-                if (IsDisposed || scheduleEdited || schedule != null || input.TextLength != 0) return;
-                var restored = AlarmSchedule.Restore(punches, AlarmNow);
-                if (restored != null) ActivateSchedule(restored);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException)
-            {
-                if (!IsDisposed) SetFeedback("Não foi possível restaurar a jornada. Cole os horários novamente.", true);
-            }
-        }
-
-        async Task<bool> SaveSchedule(AlarmSchedule? next)
-        {
-            if (savingSchedule || alert != null) return false;
-            scheduleEdited = true;
-            savingSchedule = true;
-            input.ReadOnly = true;
-            try
-            {
-                await Task.Run(() => WriteSchedule(next));
-                return !IsDisposed;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                if (!IsDisposed) SetFeedback("Não foi possível salvar a jornada: " + error.Message, true);
-                return false;
-            }
-            finally
-            {
-                savingSchedule = false;
-                if (!IsDisposed) input.ReadOnly = alert != null;
-            }
-        }
-
-        void WriteSchedule(AlarmSchedule? next)
-        {
-            if (next == null) { if (File.Exists(schedulePath)) File.Delete(schedulePath); return; }
-            var temporary = schedulePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(schedulePath)!);
-                File.WriteAllLines(temporary, Array.ConvertAll(next.Punches, date => date.ToString("O", CultureInfo.InvariantCulture)));
-                File.Move(temporary, schedulePath, overwrite: true);
-            }
-            finally { if (File.Exists(temporary)) File.Delete(temporary); }
-        }
-
         void ActivateSchedule(AlarmSchedule next)
         {
-            input.Text = next.FormattedPunches();
+            ShowScheduleText(next.FormattedPunches());
             pending.Clear();
             schedule = next;
-            SetFeedback("Jornada salva. Os alarmes ficam ativos na bandeja.", false, Theme.Accent);
+            SetFeedback("Alarmes ativos nesta sessão, inclusive na bandeja.", false, Theme.Accent);
             alarmTimer.Start();
             Tick();
             CheckAlarms();
         }
 
-        async Task LoadSchedule(bool? useSecondColumn = null)
+        void ShowScheduleText(string text)
         {
-            if (alert != null || savingSchedule) return;
+            input.Text = text;
+            input.GotoPosition(0);
+            input.XOffset = 0;
+            input.Invalidate();
+        }
+
+        void LoadSchedule(bool? useSecondColumn = null)
+        {
+            if (alert != null) return;
             firstColumn.Visible = secondColumn.Visible = false;
             if (string.IsNullOrWhiteSpace(input.Text))
             {
@@ -215,7 +167,7 @@ namespace PainelAtalhos
             try
             {
                 var candidate = AlarmSchedule.Parse(input.Text, AlarmNow, useSecondColumn);
-                if (await SaveSchedule(candidate)) ActivateSchedule(candidate);
+                ActivateSchedule(candidate);
             }
             catch (AlarmSchedule.AmbiguousScheduleException)
             {
@@ -234,7 +186,7 @@ namespace PainelAtalhos
         void CheckAlarms()
         {
             var current = schedule;
-            if (current == null || RequiresSync || savingSchedule) return;
+            if (current == null || RequiresSync) return;
             var now = AlarmNow;
             foreach (var alarm in current.TakeDue(now, reportExpired: true)) pending.Enqueue(alarm);
             if (alert != null) return;
@@ -255,6 +207,11 @@ namespace PainelAtalhos
             if (syncTimer.Elapsed >= nextSync) SyncClock();
             DateTime now = AlarmNow;
             bool outOfSync = NtpClock.WindowsClockDiffers(UtcReference);
+            if (lastClockHour != now.Hour)
+            {
+                lastClockHour = now.Hour;
+                ClockHourChanged?.Invoke();
+            }
             RequiresSync = outOfSync;
             if (!outOfSync && schedule != null && !alarmTimer.Enabled && schedule.NextEvent() != null)
                 alarmTimer.Start();
@@ -328,6 +285,7 @@ namespace PainelAtalhos
             if (IsDisposed) return;
             if (clock != null) networkClock = clock;
             nextSync = syncTimer.Elapsed.Add(TimeSpan.FromMinutes(clock == null ? 2 : 30));
+            if (clock != null) Tick();
             if (syncAgain)
             {
                 syncAgain = false;

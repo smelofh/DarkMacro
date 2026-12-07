@@ -147,6 +147,7 @@ namespace PainelAtalhos
     {
         internal const string FileExtension = ".dmacro";
         internal const string FileName = "darksave" + FileExtension;
+        const string MigrationBackupSuffix = ".v1-v2.bak";
         readonly string portable, local, legacyPortable, legacyLocal;
         readonly string writePath;
         string? unprotectedFile;
@@ -188,11 +189,13 @@ namespace PainelAtalhos
                 }
                 return Settings.Defaults();
             }
+            if (!legacy) RemoveMigrationBackup(source + MigrationBackupSuffix);
             if (legacy || source != writePath)
             {
+                string? migrationBackup = null;
                 if (legacy)
                 {
-                    try { Backup(source, ".v1-v2.bak"); }
+                    try { migrationBackup = Backup(source, MigrationBackupSuffix); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                     {
                         unprotectedFile = source;
@@ -203,6 +206,12 @@ namespace PainelAtalhos
                 try
                 {
                     Save(result);
+                    if (migrationBackup != null)
+                    {
+                        _ = Read(writePath);
+                        RemoveMigrationBackup(migrationBackup);
+                        if (source == writePath) RemoveMigrationBackup(source + MigrationBackupSuffix);
+                    }
                 }
                 catch (Exception error) { notice = "Configuração carregada. Não foi possível criar " + FileName + ". " + error.Message; }
             }
@@ -301,15 +310,23 @@ namespace PainelAtalhos
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
-        internal static void Backup(string path, string suffix = ".bak")
+        static void RemoveMigrationBackup(string path)
+        {
+            try { File.Delete(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        internal static string Backup(string path, string suffix = ".bak")
         {
             string destination = path + suffix;
             if (File.Exists(destination))
             {
-                if (File.ReadAllBytes(destination).SequenceEqual(File.ReadAllBytes(path))) return;
+                if (File.ReadAllBytes(destination).SequenceEqual(File.ReadAllBytes(path))) return destination;
                 destination += "." + Guid.NewGuid().ToString("N");
             }
             File.Copy(path, destination);
+            return destination;
         }
 
         static string Decode(string value) { return value.Replace("%0A", "\n").Replace("%0D", "\r").Replace("%09", "\t").Replace("%25", "%"); }

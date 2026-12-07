@@ -15,9 +15,10 @@ namespace PainelAtalhos
         readonly Dictionary<string, Native.DestinationWindow> destinations = new(StringComparer.OrdinalIgnoreCase);
         readonly ShortcutList list = new ShortcutList();
         readonly Label status, activity, horizontalOffset, verticalOffset, legacyKey;
-        readonly TextBox name, target;
-        readonly TextBox body;
-        readonly Button test, delete;
+        readonly ColorMessageEditor name, target;
+        readonly ColorMessageEditor body;
+        readonly Button test, delete, save;
+        bool loadingDraft;
         readonly ThemeButton[] keys = new ThemeButton[12];
         readonly MacroSwitch toggle, selectionMode, pressEnter;
         readonly AlarmPanel alarms;
@@ -33,13 +34,13 @@ namespace PainelAtalhos
         bool exitRequested, firstNameOnly;
         Func<Task<bool>>? saveAttendant;
         bool savingSettings, exitInProgress;
-        readonly System.Windows.Forms.Timer greetingTimer = new System.Windows.Forms.Timer { Interval = 15000 };
         enum Section { Macros, Alarms }
 
-        public PanelWindow(SettingsStore store, Settings settings, string notice, string localFolder, bool startInTray)
+        public PanelWindow(SettingsStore store, Settings settings, string notice, bool startInTray)
         {
             this.store = store;
             this.settings = settings;
+            Opacity = 0;
             string version = "v" + typeof(PanelWindow).Assembly.GetName().Version!.ToString(3);
             Text = "DarkMacro · " + version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -62,8 +63,11 @@ namespace PainelAtalhos
             });
             trayMenu.Items.Add(startup);
             trayMenu.Items.Add("Sair", null, async (_, _) => await ExitFromTray());
-            tray.DoubleClick += (_, _) => RestoreFromTray();
-            Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) Hide(); };
+            tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) RestoreFromTray(); };
+            Resize += (_, _) => {
+                if (WindowState == FormWindowState.Minimized)
+                    BeginInvoke(() => { if (WindowState == FormWindowState.Minimized) Hide(); });
+            };
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1000, 660);
             AutoScaleDimensions = new SizeF(96, 96);
@@ -91,7 +95,7 @@ namespace PainelAtalhos
 
             var left = Theme.Add(this, new Card(), 224, 88, 250, 514);
             var right = Theme.Add(this, new Card(), 490, 88, 486, 514);
-            alarms = Theme.Add(this, new AlarmPanel(localFolder), 224, 88, 752, 514);
+            alarms = Theme.Add(this, new AlarmPanel(), 224, 88, 752, 514);
             AddAttendantEditor(sidebar);
             var nextAlarm = Theme.Label(this, "Próximo alarme · —", 739, 23, 237, 40, Theme.Accent, 11, true);
             nextAlarm.TextAlign = ContentAlignment.MiddleRight;
@@ -173,8 +177,7 @@ namespace PainelAtalhos
             Theme.Label(messages, "Mensagem", 0, 0, 446, 22, Theme.Muted);
             var bodyFrame = Theme.Add(messages, new EditFrame(highlightFocus: false), 0, 26, 446, 181);
             bodyFrame.Padding = new Padding(11, 9, 6, 8);
-            body = Theme.MessageEditor(false);
-            body.Dock = DockStyle.Fill;
+            body = ColorMessageEditor.Create();
             bodyFrame.Controls.Add(body);
             Theme.Label(messages, "{saudacao}   {nome}   {seu_nome}", 0, 215, 446, 23, Theme.Muted, 8.5f);
 
@@ -191,6 +194,7 @@ namespace PainelAtalhos
             pressEnter = AddEditorSwitch(destination, "Apertar Enter depois de colar", 128, 161, () => {
                 draft.SendEnter = !draft.SendEnter;
                 pressEnter?.SetActive(draft.SendEnter);
+                UpdateSaveButton();
             });
             Theme.Label(destination, "Envie dados de clientes apenas a serviços autorizados.", 0, 195, 446, 28,
                 Color.FromArgb(245, 185, 66), 8.5f);
@@ -198,7 +202,10 @@ namespace PainelAtalhos
             delete = Theme.Button(right, "Excluir", 20, 460, 100, 36, Delete);
             delete.ForeColor = Theme.Error;
             test = Theme.Button(right, "", 218, 460, 120, 36, Test);
-            Theme.Button(right, "Salvar", 346, 460, 120, 36, async () => await Save(), true);
+            save = Theme.Button(right, "Salvar", 346, 460, 120, 36, async () => await Save(), true);
+            name.TextChanged += (_, _) => UpdateSaveButton();
+            body.TextChanged += (_, _) => UpdateSaveButton();
+            target.TextChanged += (_, _) => UpdateSaveButton();
 
             status = Theme.Label(this, "", 224, 607, 420, 47, Theme.Muted);
             var credit = Theme.Label(this, "Feito com amor por", 650, 623, 102, 20, Theme.Muted, 8);
@@ -221,24 +228,36 @@ namespace PainelAtalhos
                     "Macros desativadas. Você ainda pode editar e testar pelo painel.") : notice, notice.Length != 0);
             };
             Shown += delegate { CheckUpdates(false); };
-            Shown += async (_, _) => await alarms.RestoreSchedule();
             if (startInTray) Shown += (_, _) => Hide();
+            Shown += (_, _) => BeginInvoke(RevealFirstFrame);
             Application.AddMessageFilter(this);
         }
 
         void RestoreFromTray()
         {
+            if (closing || IsDisposed) return;
             WindowState = FormWindowState.Normal;
             Show();
+            if (Native.IsIconic(Handle)) Native.ShowWindow(Handle, 9);
+            RevealFirstFrame();
             Activate();
+        }
+
+        void RevealFirstFrame()
+        {
+            if (IsDisposed || closing || !Visible || Opacity != 0) return;
+            Native.PaintWindowTree(Handle);
+            Opacity = 1;
         }
 
         async Task ExitFromTray()
         {
-            if (exitInProgress || savingSettings || busy) return;
+            if (exitInProgress || closing) return;
             exitInProgress = true;
             try
             {
+                while (!closing && (savingSettings || busy)) await Task.Delay(30);
+                if (closing || IsDisposed) return;
                 if (!Visible) RestoreFromTray();
                 if (saveAttendant != null && !await saveAttendant()) return;
                 if (!await ConfirmDraft()) return;
@@ -256,7 +275,7 @@ namespace PainelAtalhos
                 var window = clicked == null ? Form.ActiveForm : clicked.FindForm();
                 if (window == this || (window != null && window.Owner == this))
                 {
-                    var field = window.ActiveControl as TextBox;
+                    var field = window.ActiveControl as ColorMessageEditor;
                     if (field != null && field.Parent is EditFrame && clicked != field)
                         window.ActiveControl = null;
                 }
@@ -267,9 +286,8 @@ namespace PainelAtalhos
         void AddAttendantEditor(Panel sidebar)
         {
             var label = Theme.Label(sidebar, "SEU NOME", 19, 496, 165, 22, Theme.Muted, 8, true);
-            var editor = Theme.Edit(sidebar, "Seu nome", 12, 523, 176, 36);
+            var editor = Theme.Edit(sidebar, "Seu nome", 12, 523, 176, 36, maxLength: 80);
             var editorFrame = editor.Parent!;
-            editor.MaxLength = 80;
             var greeting = Theme.Add(sidebar, new LinkLabel {
                 Font = Theme.Font(11, true), LinkColor = Theme.Text, ActiveLinkColor = Theme.Accent,
                 VisitedLinkColor = Theme.Text, LinkBehavior = LinkBehavior.NeverUnderline,
@@ -282,8 +300,7 @@ namespace PainelAtalhos
                 greeting.Visible = !editing;
                 updateGreeting();
             };
-            greetingTimer.Tick += delegate { if (!editing) updateGreeting(); };
-            greetingTimer.Start();
+            alarms.ClockHourChanged += () => { if (!editing) updateGreeting(); };
             greeting.LinkClicked += delegate {
                 editing = true;
                 editor.Text = settings.Attendant;
@@ -324,7 +341,6 @@ namespace PainelAtalhos
                 tray.Visible = false;
                 tray.ContextMenuStrip?.Dispose();
                 tray.Dispose();
-                greetingTimer.Dispose();
                 Application.RemoveMessageFilter(this);
             }
             base.Dispose(disposing);
@@ -413,6 +429,11 @@ namespace PainelAtalhos
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == 0x0112 && (message.WParam.ToInt64() & 0xFFF0) == 0xF020 && !closing)
+            {
+                Hide();
+                return;
+            }
             if (message.Msg == 0x312 && hotkeys != null && !closing) hotkeys.Handle(message.WParam.ToInt32());
             base.WndProc(ref message);
         }
@@ -440,7 +461,7 @@ namespace PainelAtalhos
             if (!installing && !exitRequested && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
-                Hide();
+                BeginInvoke(async () => await ExitFromTray());
                 return;
             }
             closing = true;
@@ -474,6 +495,7 @@ namespace PainelAtalhos
         {
             horizontalOffset.Text = "Horizontal  " + draft.X + " px";
             verticalOffset.Text = "Vertical  " + draft.Y + " px";
+            UpdateSaveButton();
         }
         void Report(string message, bool error = false) { status.Text = message; status.ForeColor = error ? Theme.Error : Theme.Muted; }
         void Try(Action action) { try { action(); } catch (Exception error) { Report(error.Message, true); } }
@@ -500,17 +522,26 @@ namespace PainelAtalhos
         }
         void LoadRow(int row)
         {
-            selected = row;
-            draft = row < 0 ? new Shortcut { Kind = "text", Name = "", Key = "", Body = "" } : settings.Entries[row].Copy();
-            name.Text = draft.Name;
-            body.Text = draft.Body ?? "";
-            target.Text = draft.Title ?? "";
-            ShowKey();
-            ShowMode();
-            ShowOffsets();
-            pressEnter.SetActive(draft.SendEnter);
-            delete.Enabled = row >= 0 && !IsDefaultMacro(row);
-            selectionMode.Enabled = !IsDefaultMacro(row);
+            loadingDraft = true;
+            try
+            {
+                selected = row;
+                draft = row < 0 ? new Shortcut { Kind = "text", Name = "", Key = "", Body = "" } : settings.Entries[row].Copy();
+                name.Text = draft.Name;
+                name.EmptyUndoBuffer();
+                body.Text = draft.Body ?? "";
+                body.EmptyUndoBuffer();
+                target.Text = draft.Title ?? "";
+                target.EmptyUndoBuffer();
+                ShowKey();
+                ShowMode();
+                ShowOffsets();
+                pressEnter.SetActive(draft.SendEnter);
+                delete.Enabled = row >= 0 && !IsDefaultMacro(row);
+                selectionMode.Enabled = !IsDefaultMacro(row);
+            }
+            finally { loadingDraft = false; }
+            UpdateSaveButton();
         }
 
         bool IsDefaultMacro(int row)
@@ -526,6 +557,7 @@ namespace PainelAtalhos
             destination.Visible = draft.IsDestination;
             selectionMode.SetActive(draft.IsDestination);
             test.Text = draft.IsDestination ? "Testar posição" : "Prévia";
+            UpdateSaveButton();
         }
         void ShowKey()
         {
@@ -538,6 +570,7 @@ namespace PainelAtalhos
             legacyKey.Text = draft.VirtualKey != 0 &&
                 (draft.Modifiers != 0 || draft.VirtualKey < (int)Keys.F1 || draft.VirtualKey > (int)Keys.F12) ?
                 "Atalho salvo: " + draft.Caption : "";
+            UpdateSaveButton();
         }
         Shortcut ReadDraft()
         {
@@ -562,22 +595,32 @@ namespace PainelAtalhos
         async Task<bool> ConfirmDraft()
         {
             if (savingSettings) return false;
-            var entry = ReadDraft();
-            var saved = selected < 0 ? new Shortcut { Kind = "text", Name = "", Body = "" } : settings.Entries[selected];
-            bool changed = entry.Name != saved.Name || entry.Binding != saved.Binding || entry.Kind != saved.Kind ||
-                (entry.IsDestination ? entry.Title != saved.Title || entry.X != saved.X || entry.Y != saved.Y || entry.SendEnter != saved.SendEnter :
-                    entry.Body != saved.Body);
-            if (!changed) return true;
+            if (!HasDraftChanges()) return true;
             var answer = Dialogs.ConfirmEdits(this);
             if (answer == DialogResult.Cancel) return false;
             if (answer == DialogResult.Yes) return await Save();
             LoadRow(selected);
             return true;
         }
+
+        void UpdateSaveButton()
+        {
+            if (!loadingDraft && save != null) save.Enabled = !savingSettings && HasDraftChanges();
+        }
+
+        bool HasDraftChanges()
+        {
+            var entry = ReadDraft();
+            var saved = selected < 0 ? new Shortcut { Kind = "text", Name = "", Body = "" } : settings.Entries[selected];
+            return entry.Name != saved.Name || entry.Binding != saved.Binding || entry.Kind != saved.Kind ||
+                (entry.IsDestination ? entry.Title != saved.Title || entry.X != saved.X || entry.Y != saved.Y || entry.SendEnter != saved.SendEnter :
+                    entry.Body != Shortcut.NormalizeBody(saved.Body));
+        }
         async Task ChangeSettings(Settings next)
         {
             if (savingSettings) throw new InvalidOperationException("Aguarde a gravação da configuração.");
             savingSettings = true;
+            save.Enabled = false;
             try
             {
                 hotkeys.Apply(next);
@@ -589,7 +632,11 @@ namespace PainelAtalhos
                 }
                 settings = next;
             }
-            finally { savingSettings = false; }
+            finally
+            {
+                savingSettings = false;
+                if (selected < settings.Entries.Count) UpdateSaveButton();
+            }
         }
         void UpdateActivity()
         {

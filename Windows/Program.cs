@@ -41,7 +41,7 @@ namespace PainelAtalhos
                         SaveFileIcon.Register(localFolder);
                         return (settingsStore, loaded, message);
                     }).GetAwaiter().GetResult();
-                    using (var window = new PanelWindow(store, settings, notice, localFolder, args.Contains("--bandeja"))) Application.Run(window);
+                    using (var window = new PanelWindow(store, settings, notice, args.Contains("--bandeja"))) Application.Run(window);
                     return 0;
                 }
                 catch (Exception error)
@@ -85,6 +85,13 @@ namespace PainelAtalhos
                     ReleaseMetadata.NewerVersion("{\"tag_name\":\"v2.1.6\"}", installed) != new Version(2, 1, 6, 0))
                     throw new InvalidOperationException("Falha ao comparar versões do GitHub.");
                 AlarmSchedule.Verify();
+                using (var editor = ColorMessageEditor.Create())
+                {
+                    const string message = "Olá 😊 👩🏽‍💻 🇧🇷\r\nSegunda linha";
+                    editor.Text = message;
+                    if (editor.Technology == ScintillaNET.Technology.Default || editor.Text != message)
+                        throw new InvalidOperationException("Editor de mensagens sem DirectWrite ou com perda de texto.");
+                }
                 if (Native.NormalizeMouseAxis(-1920, -1920, 4480) != 7 ||
                     Native.NormalizeMouseAxis(2559, -1920, 4480) != 65528)
                     throw new InvalidOperationException("Mapeamento incorreto da área de trabalho virtual.");

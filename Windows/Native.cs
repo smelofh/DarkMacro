@@ -61,6 +61,10 @@ namespace PainelAtalhos
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr handle, string subApp, string? subList);
         [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+        [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr window, IntPtr rect, IntPtr region, uint flags);
+
+        internal static void PaintWindowTree(IntPtr window) =>
+            RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, 0x181);
 
         public static Win32Exception Error() { return new Win32Exception(Marshal.GetLastWin32Error()); }
 

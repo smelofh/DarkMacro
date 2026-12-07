@@ -13,6 +13,7 @@ namespace PainelAtalhos
             Muted = Color.FromArgb(169, 181, 199), Ink = Color.FromArgb(16, 38, 30),
             Selected = Color.FromArgb(39, 34, 70), Badge = Color.FromArgb(34, 39, 54),
             Accent = Color.FromArgb(145, 132, 255), Error = Color.FromArgb(255, 173, 181);
+        public static readonly Color TextSelection = Color.FromArgb(52, 56, 111);
 
         static readonly Dictionary<(string Family, float Size, bool Bold), Font> Fonts = new();
         static Font CachedFont(string family, float size, bool bold)
@@ -24,11 +25,6 @@ namespace PainelAtalhos
         }
         public static Font Font(float size, bool bold = false) => CachedFont("Segoe UI", size, bold);
         public static Font EmojiFont(float size, bool bold = false) => CachedFont("Segoe UI Emoji", size, bold);
-        public static TextBox MessageEditor(bool readOnly) => new() {
-            Multiline = true, ReadOnly = readOnly, AcceptsReturn = !readOnly, WordWrap = true,
-            Font = EmojiFont(9.75f), BackColor = Field, ForeColor = Text,
-            BorderStyle = BorderStyle.None, AccessibleName = "Mensagem"
-        };
         public static bool ContainsEmoji(string text)
         {
             if (text == null) return false;
@@ -52,19 +48,15 @@ namespace PainelAtalhos
             button.Click += delegate { action(); };
             return button;
         }
-        public static TextBox Edit(Control parent, string label, int x, int y, int w, int h, bool multiline = false, bool flattenPaste = false)
+        public static ColorMessageEditor Edit(Control parent, string label, int x, int y, int w, int h, int maxLength = 0)
         {
             var frame = Add(parent, new EditFrame(), x, y, w, h);
-            TextBox text = flattenPaste ? new FlattenPasteTextBox() : new TextBox();
-            text.BackColor = Field; text.ForeColor = Text; text.AccessibleName = label; text.BorderStyle = BorderStyle.None;
-            text.Multiline = multiline; text.AutoSize = false; text.AcceptsReturn = multiline;
-            text.ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None;
-            if (multiline) text.HandleCreated += delegate { Native.SetWindowTheme(text.Handle, "DarkMode_Explorer", null); };
+            var text = ColorMessageEditor.Create(label, singleLine: true, maxLength);
             text.Enter += delegate { frame.Invalidate(); };
             text.Leave += delegate { frame.Invalidate(); };
             frame.Controls.Add(text);
             text.Dock = DockStyle.Fill;
-            frame.Padding = multiline ? new Padding(11, 9, 6, 8) : new Padding(11, Math.Max(4, (h - text.Font.Height) / 2), 8, 3);
+            frame.Padding = new Padding(11, Math.Max(4, (h - Font(9).Height) / 2), 8, 3);
             return text;
         }
         public static void Rounded(Graphics g, Rectangle r, int radius, Color fill, Color border)
@@ -133,7 +125,8 @@ namespace PainelAtalhos
                 primary || selected && back != Theme.Sidebar ? Theme.Accent :
                 hovered || selected ? Theme.Selected : back == Theme.Sidebar ? Theme.Card : back;
             e.Graphics.Clear(back);
-            Theme.Rounded(e.Graphics, ClientRectangle, 8, fill, Focused ? Theme.Accent : primary ? fill : Theme.Border);
+            Theme.Rounded(e.Graphics, ClientRectangle, 8, fill,
+                !Enabled ? Theme.Border : Focused ? Theme.Accent : primary ? fill : Theme.Border);
             if (selected && back == Theme.Sidebar)
                 Theme.Rounded(e.Graphics, new Rectangle(3, Height / 4, 3, Height / 2), 1, Theme.Accent, Theme.Accent);
             TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(2, 0, Width - 4, Height),
