@@ -29,7 +29,7 @@ namespace PainelAtalhos
         [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int id, KeyboardProc proc, IntPtr module, uint thread);
         [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
         [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string? name);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
@@ -59,7 +59,8 @@ namespace PainelAtalhos
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] data, int size);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
-        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr handle, string subApp, string subList);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr handle, string subApp, string? subList);
+        [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
 
         public static Win32Exception Error() { return new Win32Exception(Marshal.GetLastWin32Error()); }
 
@@ -155,8 +156,7 @@ namespace PainelAtalhos
 
         public static void Launch(string command)
         {
-            Uri url;
-            if ((Uri.TryCreate(command, UriKind.Absolute, out url) &&
+            if ((Uri.TryCreate(command, UriKind.Absolute, out var url) &&
                 (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps)) || System.IO.File.Exists(command))
             {
                 Process.Start(new ProcessStartInfo(command) { UseShellExecute = true });
@@ -242,7 +242,7 @@ namespace PainelAtalhos
 
     internal sealed class Hotkeys : IDisposable
     {
-        sealed class Registration { public int Id; public Shortcut Entry; }
+        sealed class Registration { public int Id; public required Shortcut Entry; }
         readonly Control window;
         readonly Action<Shortcut> execute;
         readonly Native.KeyboardProc callback;
@@ -258,7 +258,7 @@ namespace PainelAtalhos
             callback = KeyboardHook;
         }
 
-        public void Apply(Settings settings, Action persist)
+        public void Apply(Settings settings)
         {
             settings.Validate();
             var next = new Dictionary<int, Registration>();
@@ -278,11 +278,10 @@ namespace PainelAtalhos
                 {
                     foreach (var entry in settings.Entries)
                     {
-                        Registration old;
                         int id = 0;
                         if (entry.VirtualKey != (int)Keys.F12)
                         {
-                            if (registered.TryGetValue(entry.Binding, out old)) id = old.Id;
+                            if (registered.TryGetValue(entry.Binding, out var old)) id = old.Id;
                             else
                             {
                                 id = AllocateId(added);
@@ -294,7 +293,6 @@ namespace PainelAtalhos
                         next.Add(entry.Binding, new Registration { Id = id, Entry = entry });
                     }
                 }
-                if (persist != null) persist();
             }
             catch
             {
@@ -328,8 +326,7 @@ namespace PainelAtalhos
         {
             if (window.IsDisposed || !window.IsHandleCreated) return;
             window.BeginInvoke(new Action(() => {
-                Registration current;
-                if (registered.TryGetValue(record.Entry.Binding, out current) && ReferenceEquals(current.Entry, record.Entry))
+                if (registered.TryGetValue(record.Entry.Binding, out var current) && ReferenceEquals(current.Entry, record.Entry))
                     execute(current.Entry);
             }));
         }
@@ -346,8 +343,7 @@ namespace PainelAtalhos
                 else if (value == 0x100 || value == 0x104)
                 {
                     if (f12Held) return new IntPtr(1);
-                    Registration record;
-                    if (registered.TryGetValue((Native.CurrentModifiers() << 16) | (int)Keys.F12, out record))
+                    if (registered.TryGetValue((Native.CurrentModifiers() << 16) | (int)Keys.F12, out var record))
                     {
                         f12Held = true;
                         Queue(record);

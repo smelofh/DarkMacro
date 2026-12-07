@@ -28,7 +28,7 @@ namespace PainelAtalhos
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Parent.BackColor);
+            e.Graphics.Clear(Parent?.BackColor ?? Theme.Canvas);
             var track = new Rectangle(1, 1, Width - 2, Height - 2);
             var color = active ? Theme.Accent : Theme.Badge;
             Theme.Rounded(e.Graphics, track, track.Height / 2, color, Focused ? Theme.Text : color);

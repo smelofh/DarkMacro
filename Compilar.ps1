@@ -31,7 +31,7 @@ $report = Join-Path $stage 'verificacao.log'
 try {
     $compressao = ([bool]$ComCompressao).ToString().ToLowerInvariant()
     & dotnet publish $project -c Release -r win-x64 --self-contained true -o $stage `
-        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+        -p:PublishSingleFile=true `
         "-p:EnableCompressionInSingleFile=$compressao" -p:DebugType=None -p:DebugSymbols=false
     if ($LASTEXITCODE -ne 0) { throw "Falha na publicação. Código $LASTEXITCODE." }
     if (!(Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'O executável publicado não foi encontrado.' }

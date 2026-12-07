@@ -96,7 +96,7 @@ namespace PainelAtalhos
         }
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Parent.BackColor);
+            e.Graphics.Clear(Parent?.BackColor ?? Theme.Canvas);
             Theme.Rounded(e.Graphics, ClientRectangle, 8, Theme.Field,
                 highlightFocus && ContainsFocus ? Theme.Accent : Theme.Border);
             base.OnPaint(e);
@@ -128,16 +128,16 @@ namespace PainelAtalhos
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var back = Parent.BackColor;
+            var back = Parent?.BackColor ?? Theme.Canvas;
             var fill = !Enabled ? back : primary && hovered ? Color.FromArgb(180, 168, 255) :
-                primary || selected && Parent.BackColor != Theme.Sidebar ? Theme.Accent :
-                hovered || selected ? Theme.Selected : Parent.BackColor == Theme.Sidebar ? Theme.Card : back;
+                primary || selected && back != Theme.Sidebar ? Theme.Accent :
+                hovered || selected ? Theme.Selected : back == Theme.Sidebar ? Theme.Card : back;
             e.Graphics.Clear(back);
             Theme.Rounded(e.Graphics, ClientRectangle, 8, fill, Focused ? Theme.Accent : primary ? fill : Theme.Border);
-            if (selected && Parent.BackColor == Theme.Sidebar)
+            if (selected && back == Theme.Sidebar)
                 Theme.Rounded(e.Graphics, new Rectangle(3, Height / 4, 3, Height / 2), 1, Theme.Accent, Theme.Accent);
             TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(2, 0, Width - 4, Height),
-                Enabled ? primary || selected && Parent.BackColor != Theme.Sidebar ? Theme.Ink : ForeColor == Color.Empty ? Theme.Text : ForeColor : Theme.Muted,
+                Enabled ? primary || selected && back != Theme.Sidebar ? Theme.Ink : ForeColor == Color.Empty ? Theme.Text : ForeColor : Theme.Muted,
                 TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
         }
@@ -153,7 +153,7 @@ namespace PainelAtalhos
         public Card() { BackColor = Theme.Card; DoubleBuffered = true; }
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Parent.BackColor);
+            e.Graphics.Clear(Parent?.BackColor ?? Theme.Canvas);
             Theme.Rounded(e.Graphics, ClientRectangle, 12, Theme.Card, Theme.Border);
             base.OnPaint(e);
         }
@@ -166,7 +166,7 @@ namespace PainelAtalhos
             DrawMode = DrawMode.OwnerDrawFixed; ItemHeight = 52; BackColor = Theme.Card;
             BorderStyle = BorderStyle.None; IntegralHeight = false; AccessibleName = "Minhas macros";
             FormattingEnabled = true;
-            Format += (sender, args) => { var item = (Shortcut)args.ListItem; args.Value = item.Name + " — " + item.Caption; };
+            Format += (_, args) => { if (args.ListItem is Shortcut item) args.Value = item.Name + " — " + item.Caption; };
         }
         protected override void OnHandleCreated(EventArgs e)
         {

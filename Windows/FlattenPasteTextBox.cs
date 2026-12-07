@@ -5,13 +5,13 @@ namespace PainelAtalhos
     internal sealed class FlattenPasteTextBox : TextBox
     {
         const int WmPaste = 0x0302;
-        internal event System.Action TextPasted;
+        internal event System.Action? TextPasted;
 
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == WmPaste)
             {
-                string text = null;
+                string? text = null;
                 try
                 {
                     if (Clipboard.ContainsText())

@@ -23,12 +23,12 @@ namespace PainelAtalhos
         readonly AlarmPanel alarms;
         readonly UpdateButton update;
         bool checkingUpdates, requestedUpdateResult;
-        CancellationTokenSource updateOperation;
+        CancellationTokenSource? updateOperation;
         readonly Panel messages, destination;
-        Shortcut draft;
+        Shortcut draft = new();
         int selected = -1;
         bool syncing, busy, closing, installing;
-        Form preview;
+        Form? preview;
         readonly NotifyIcon tray;
         bool exitRequested, firstNameOnly;
         Func<Task<bool>>? saveAttendant;
@@ -40,7 +40,7 @@ namespace PainelAtalhos
         {
             this.store = store;
             this.settings = settings;
-            string version = "v" + typeof(PanelWindow).Assembly.GetName().Version.ToString(3);
+            string version = "v" + typeof(PanelWindow).Assembly.GetName().Version!.ToString(3);
             Text = "DarkMacro · " + version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             var trayMenu = new ContextMenuStrip();
@@ -95,11 +95,11 @@ namespace PainelAtalhos
             AddAttendantEditor(sidebar);
             var nextAlarm = Theme.Label(this, "Próximo alarme · —", 739, 23, 237, 40, Theme.Accent, 11, true);
             nextAlarm.TextAlign = ContentAlignment.MiddleRight;
-            Button syncWindows = null;
+            Button syncWindows = null!;
             syncWindows = Theme.Button(this, "Sincronizar hora", 770, 23, 206, 40,
                 () => alarms.SyncWindows(syncWindows), true);
             syncWindows.Font = Theme.Font(11, true);
-            ThemeButton macrosTab = null, alarmTab = null;
+            ThemeButton macrosTab = null!, alarmTab = null!;
             Button syncNotice = Theme.Button(this, "Sincronização obrigatória", 739, 23, 237, 40,
                 () => alarmTab.PerformClick(), true);
             syncNotice.Font = Theme.Font(10, true);
@@ -190,7 +190,7 @@ namespace PainelAtalhos
             verticalOffset = Theme.Label(destination, "", 134, 127, 150, 22, Theme.Muted);
             pressEnter = AddEditorSwitch(destination, "Apertar Enter depois de colar", 128, 161, () => {
                 draft.SendEnter = !draft.SendEnter;
-                pressEnter.SetActive(draft.SendEnter);
+                pressEnter?.SetActive(draft.SendEnter);
             });
             Theme.Label(destination, "Envie dados de clientes apenas a serviços autorizados.", 0, 195, 446, 28,
                 Color.FromArgb(245, 185, 66), 8.5f);
@@ -214,7 +214,7 @@ namespace PainelAtalhos
             RefreshRows(settings.Entries.Count == 0 ? -1 : 0);
             Shown += delegate
             {
-                try { hotkeys.Apply(this.settings, null); }
+                try { hotkeys.Apply(this.settings); }
                 catch (Exception error) { this.settings = new Settings(this.settings.Entries, false, this.settings.Attendant); notice = (notice + " " + error.Message).Trim(); }
                 UpdateActivity();
                 Report(notice.Length == 0 ? (this.settings.Active ? "Pressione uma tecla configurada para testar sua macro." :
@@ -228,14 +228,14 @@ namespace PainelAtalhos
 
         void RestoreFromTray()
         {
-            Show();
             WindowState = FormWindowState.Normal;
+            Show();
             Activate();
         }
 
         async Task ExitFromTray()
         {
-            if (exitInProgress || savingSettings) return;
+            if (exitInProgress || savingSettings || busy) return;
             exitInProgress = true;
             try
             {
@@ -268,6 +268,7 @@ namespace PainelAtalhos
         {
             var label = Theme.Label(sidebar, "SEU NOME", 19, 496, 165, 22, Theme.Muted, 8, true);
             var editor = Theme.Edit(sidebar, "Seu nome", 12, 523, 176, 36);
+            var editorFrame = editor.Parent!;
             editor.MaxLength = 80;
             var greeting = Theme.Add(sidebar, new LinkLabel {
                 Font = Theme.Font(11, true), LinkColor = Theme.Text, ActiveLinkColor = Theme.Accent,
@@ -277,7 +278,7 @@ namespace PainelAtalhos
             bool editing = String.IsNullOrWhiteSpace(settings.Attendant);
             Action updateGreeting = () => greeting.Text = Shortcut.GreetingForHour(alarms.AlarmNow.Hour) + ", " + settings.Attendant;
             Action refresh = () => {
-                label.Visible = editor.Parent.Visible = editing;
+                label.Visible = editorFrame.Visible = editing;
                 greeting.Visible = !editing;
                 updateGreeting();
             };
@@ -341,7 +342,7 @@ namespace PainelAtalhos
             string? staged = null;
             try
             {
-                var installed = typeof(PanelWindow).Assembly.GetName().Version;
+                var installed = typeof(PanelWindow).Assembly.GetName().Version!;
                 var latest = await Updates.CheckAsync(installed, operation.Token);
                 if (closing || IsDisposed) return;
                 update.SetAvailable(latest != null);
@@ -352,14 +353,20 @@ namespace PainelAtalhos
                     Dialogs.UpdateNotice(this, "Seu DarkMacro está atualizado", "Versão instalada: v" + installed.ToString(3));
                     return;
                 }
+                string targetPath = Application.ExecutablePath;
+                try { await Task.Run(() => UpdateSignature.PublisherKey(targetPath), operation.Token); }
+                catch (InvalidDataException)
+                {
+                    if (!closing && !IsDisposed) Dialogs.UpdateNotice(this, "Atualização manual necessária",
+                        "Esta instalação não tem assinatura Authenticode. Baixe o novo DarkMacro.exe na página de versões do GitHub.");
+                    return;
+                }
+                if (closing || IsDisposed) return;
                 string version = latest.Version.ToString(latest.Version.Revision == 0 ? 3 : 4);
                 if (!Dialogs.UpdateNotice(this, "DarkMacro v" + version + " disponível",
                     "O programa será reiniciado após instalar a atualização. Depois de reabrir, cole novamente os horários da jornada.",
                     true)) return;
-                string targetPath = Application.ExecutablePath;
                 accepted = true;
-                await Task.Run(() => UpdateSignature.PublisherKey(targetPath), operation.Token);
-                if (closing || IsDisposed) return;
                 var id = Guid.NewGuid();
                 staged = Updates.Stage(targetPath, id);
                 update.SetProgress(0);
@@ -376,7 +383,7 @@ namespace PainelAtalhos
                 }, operation.Token);
                 if (closing || IsDisposed) return;
                 operation.Token.ThrowIfCancellationRequested();
-                if (!await ConfirmDraft()) return;
+                if (busy || !await ConfirmDraft()) return;
                 operation.Token.ThrowIfCancellationRequested();
                 Updates.StartInstaller(helper, targetPath, id, latest);
                 installing = true;
@@ -415,7 +422,7 @@ namespace PainelAtalhos
             base.OnHandleCreated(e);
             if (hotkeys != null && !closing)
             {
-                try { hotkeys.Apply(settings, null); }
+                try { hotkeys.Apply(settings); }
                 catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
                 {
                     Report("Não foi possível registrar os atalhos: " + error.Message, true);
@@ -573,11 +580,11 @@ namespace PainelAtalhos
             savingSettings = true;
             try
             {
-                hotkeys.Apply(next, null);
+                hotkeys.Apply(next);
                 try { await Task.Run(() => store.Save(next)); }
                 catch
                 {
-                    if (!closing) hotkeys.Apply(settings, null);
+                    if (!closing) hotkeys.Apply(settings);
                     throw;
                 }
                 settings = next;
@@ -600,7 +607,7 @@ namespace PainelAtalhos
             }
             catch (Exception error) { Report(error.Message, true); }
         }
-        Shortcut OwnerOf(int binding) { return settings.Entries.Where((entry, index) => index != selected && entry.Binding == binding).FirstOrDefault(); }
+        Shortcut? OwnerOf(int binding) { return settings.Entries.Where((entry, index) => index != selected && entry.Binding == binding).FirstOrDefault(); }
         async Task<bool> Save()
         {
             if (savingSettings) return false;
@@ -651,7 +658,7 @@ namespace PainelAtalhos
                 Report("Posição conferida. Salve para usar esses ajustes na macro.");
             });
         }
-        void Preview(Shortcut entry, string fromKey)
+        void Preview(Shortcut entry, string? fromKey)
         {
             if (preview != null) preview.Close();
             var form = new PreviewWindow(entry, fromKey, Icon, settings.Attendant, () => alarms.AlarmNow.Hour, firstNameOnly);
@@ -771,7 +778,14 @@ namespace PainelAtalhos
         {
             Native.Rect bounds;
             if (!Native.GetWindowRect(hwnd, out bounds)) throw Native.Error();
-            int x = bounds.Left + (bounds.Right - bounds.Left) / 2 + entry.X, y = bounds.Bottom - 30 + entry.Y;
+            return DestinationPoint(entry, bounds, Native.GetDpiForWindow(hwnd));
+        }
+
+        internal static Point DestinationPoint(Shortcut entry, Native.Rect bounds, uint dpi)
+        {
+            int bottomInset = (int)Math.Round(30 * Math.Max(96, dpi) / 96.0);
+            int x = bounds.Left + (bounds.Right - bounds.Left) / 2 + entry.X;
+            int y = bounds.Bottom - bottomInset + entry.Y;
             if (x < bounds.Left || x >= bounds.Right || y < bounds.Top || y >= bounds.Bottom)
                 throw new InvalidOperationException("O clique ficou fora da janela. Ajuste os deslocamentos.");
             return new Point(x, y);

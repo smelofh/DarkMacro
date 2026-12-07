@@ -76,7 +76,7 @@ namespace PainelAtalhos
     }
     internal sealed class PreviewWindow : Form
     {
-        public PreviewWindow(Shortcut entry, string fromKey, Icon icon, string attendant, Func<int> currentHour, bool firstNameOnly)
+        public PreviewWindow(Shortcut entry, string? fromKey, Icon? icon, string attendant, Func<int> currentHour, bool firstNameOnly)
         {
             Text = "Prévia da mensagem";
             Icon = icon;
@@ -92,7 +92,7 @@ namespace PainelAtalhos
             Theme.Label(this, String.IsNullOrWhiteSpace(entry.Name) ? "Nova mensagem" : entry.Name, 20, 12, 550, 34, size: 16, bold: true);
             Theme.Label(this, fromKey == null ? "Prévia do texto em edição" : "Macro detectada · " + fromKey, 20, 50, 550, 24, Theme.Muted);
             int y = 89;
-            TextBox example = null;
+            TextBox? example = null;
             if (entry.UsesName)
             {
                 Theme.Label(this, "Nome para simular", 20, y, 550, 22, Theme.Muted);

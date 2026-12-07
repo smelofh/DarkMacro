@@ -35,10 +35,12 @@ namespace PainelAtalhos
                     ApplicationConfiguration.Initialize();
                     Environment.CurrentDirectory = folder;
                     var localFolder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    var store = new SettingsStore(folder, localFolder);
-                    string notice;
-                    var settings = store.Load(out notice);
-                    SaveFileIcon.Register(localFolder);
+                    var (store, settings, notice) = Task.Run(() => {
+                        var settingsStore = new SettingsStore(folder, localFolder);
+                        var loaded = settingsStore.Load(out var message);
+                        SaveFileIcon.Register(localFolder);
+                        return (settingsStore, loaded, message);
+                    }).GetAwaiter().GetResult();
                     using (var window = new PanelWindow(store, settings, notice, localFolder, args.Contains("--bandeja"))) Application.Run(window);
                     return 0;
                 }
@@ -71,7 +73,8 @@ namespace PainelAtalhos
             var unsignedSample = Path.Combine(folder, "sem-assinatura.exe");
             try
             {
-                using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("DarkSave.ico"))
+                using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("DarkSave.ico")
+                    ?? throw new InvalidOperationException("Ícone da configuração ausente."))
                 using (var icon = new System.Drawing.Icon(resource, 32, 32))
                     if (icon.Width != 32 || icon.Height != 32)
                         throw new InvalidOperationException("Ícone do arquivo de configuração inválido.");
@@ -85,6 +88,11 @@ namespace PainelAtalhos
                 if (Native.NormalizeMouseAxis(-1920, -1920, 4480) != 7 ||
                     Native.NormalizeMouseAxis(2559, -1920, 4480) != 65528)
                     throw new InvalidOperationException("Mapeamento incorreto da área de trabalho virtual.");
+                var bounds = new Native.Rect { Left = -1600, Top = 50, Right = -400, Bottom = 950 };
+                var offsets = new Shortcut { X = 10, Y = -5 };
+                if (PanelWindow.DestinationPoint(offsets, bounds, 96) != new System.Drawing.Point(-990, 915) ||
+                    PanelWindow.DestinationPoint(offsets, bounds, 144) != new System.Drawing.Point(-990, 900))
+                    throw new InvalidOperationException("Ponto de clique incorreto para múltiplas escalas de DPI.");
                 Directory.CreateDirectory(folder);
                 var nameTest = new Shortcut { Body = "{nome}" };
                 if (nameTest.Expand("JOÃO DA SILVA", 9) != "João da Silva")

@@ -46,7 +46,7 @@ namespace PainelAtalhos
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Parent.BackColor);
+            g.Clear(Parent?.BackColor ?? Theme.Canvas);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (percent >= 0)
             {

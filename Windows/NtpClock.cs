@@ -70,6 +70,7 @@ namespace PainelAtalhos
                 System.IO.Path.Combine(Environment.SystemDirectory, "tzutil.exe"),
                 "/s \"E. South America Standard Time\"") { UseShellExecute = false, CreateNoWindow = true }))
             {
+                if (zone == null) return 1;
                 zone.WaitForExit();
                 return zone.ExitCode == 0 ? 0 : 1;
             }
@@ -81,12 +82,13 @@ namespace PainelAtalhos
                 UseShellExecute = true, Verb = "runas"
             }))
             {
+                if (process == null) return 1;
                 process.WaitForExit();
                 return process.ExitCode;
             }
         }
 
-        public static NtpClock Query()
+        public static NtpClock? Query()
         {
             try
             {
@@ -100,7 +102,7 @@ namespace PainelAtalhos
                     Array.Copy(nonce, 0, packet, 40, 8);
                     var trip = Stopwatch.StartNew();
                     client.Send(packet, packet.Length);
-                    System.Net.IPEndPoint source = null;
+                    System.Net.IPEndPoint? source = null;
                     var reply = client.Receive(ref source);
                     if (reply.Length < 48 || (reply[0] & 7) != 4 || (reply[0] >> 6) == 3 ||
                         reply[1] == 0 || reply[1] > 15) return null;

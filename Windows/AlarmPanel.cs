@@ -19,27 +19,27 @@ namespace PainelAtalhos
         readonly Label clock, caption;
         readonly Label currentTime, currentDate, clockWarning;
         readonly Button clear, firstColumn, secondColumn;
-        NtpClock networkClock;
+        NtpClock? networkClock;
         readonly string schedulePath;
         bool syncingClock, syncAgain;
-        bool savingSchedule;
+        bool savingSchedule, scheduleEdited;
         readonly System.Diagnostics.Stopwatch syncTimer = System.Diagnostics.Stopwatch.StartNew();
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
         internal DateTime AlarmNow { get { return NtpClock.BrasiliaTime(UtcReference); } }
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         readonly System.Windows.Forms.Timer alarmTimer = new System.Windows.Forms.Timer { Interval = 250 };
-        AlarmSchedule schedule;
-        Form alert;
+        AlarmSchedule? schedule;
+        Form? alert;
         readonly Queue<AlarmSchedule.AlarmEvent> pending = new Queue<AlarmSchedule.AlarmEvent>();
-        readonly Stream sound = typeof(AlarmPanel).Assembly.GetManifestResourceStream("AlarmClock.wav");
+        readonly Stream? sound = typeof(AlarmPanel).Assembly.GetManifestResourceStream("AlarmClock.wav");
         readonly SoundPlayer player;
         readonly TextBox input;
         float ringProgress;
-        string lastCountdown;
-        public event Action AlarmRaised;
-        public event Action<string, string> AlarmNotification;
-        public event Action<string> CountdownChanged;
+        string? lastCountdown;
+        public event Action? AlarmRaised;
+        public event Action<string, string>? AlarmNotification;
+        public event Action<string>? CountdownChanged;
         public bool RequiresSync { get; private set; }
         const string Guide = "Cole os horários da folha de ponto para ativar os alarmes.";
 
@@ -51,7 +51,14 @@ namespace PainelAtalhos
             BackColor = Theme.Canvas;
             var form = Theme.Add(this, new Card(), 0, 0, 752, 118);
             feedback = Theme.Label(form, Guide, 20, 9, 475, 29, Theme.Muted);
-            var pasteInput = (FlattenPasteTextBox)Theme.Edit(form, "Horários do Workspace", 20, 47, 611, 40, false, true);
+            var inputRow = Theme.Add(form, new TableLayoutPanel {
+                ColumnCount = 2, RowCount = 1, BackColor = Theme.Card
+            }, 20, 47, 712, 40);
+            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 95));
+            var pasteInput = (FlattenPasteTextBox)Theme.Edit(inputRow, "Horários do Workspace", 0, 0, 611, 40, false, true);
+            pasteInput.Parent!.Margin = new Padding(0, 0, 6, 0);
+            pasteInput.Parent.Dock = DockStyle.Fill;
             input = pasteInput;
             pasteInput.TextPasted += async () => await LoadSchedule();
             input.KeyDown += async (_, e) => {
@@ -63,7 +70,7 @@ namespace PainelAtalhos
             secondColumn = Theme.Button(form, "2ª coluna", 632, 9, 100, 30, async () => await LoadSchedule(true));
             firstColumn.Visible = secondColumn.Visible = false;
             input.TextChanged += (_, _) => firstColumn.Visible = secondColumn.Visible = false;
-            clear = Theme.Button(form, "Limpar", 649, 49, 83, 36, async () => {
+            clear = Theme.Button(inputRow, "Limpar", 0, 0, 83, 36, async () => {
                 if (!await SaveSchedule(null)) return;
                 input.Clear();
                 schedule = null;
@@ -72,6 +79,8 @@ namespace PainelAtalhos
                 SetFeedback(Guide, false, Theme.Muted);
                 Tick();
             });
+            clear.Margin = new Padding(12, 2, 0, 2);
+            clear.Dock = DockStyle.Fill;
             var countdown = Theme.Add(this, new Card(), 0, 134, 368, 380);
             currentTime = Theme.Label(countdown, "", 19, 281, 330, 37, Theme.Text, 17, true);
             currentDate = Theme.Label(countdown, "", 19, 316, 330, 22, Theme.Muted, 8.5f);
@@ -82,7 +91,7 @@ namespace PainelAtalhos
             string[] names = { "Entrada", "Início da Pausa 1", "Retorno da Pausa 1", "Início do Lanche",
                 "Retorno do Lanche", "Início da Pausa 2", "Retorno da Pausa 2", "Saída final" };
             var timeline = Theme.Add(this, new Card(), 384, 134, 368, 380);
-            timeline.Paint += delegate(object sender, PaintEventArgs e) {
+            timeline.Paint += delegate(object? sender, PaintEventArgs e) {
                 var first = milestones[0].Bounds;
                 var last = milestones[7].Bounds;
                 using (var pen = new Pen(Theme.Border, 2))
@@ -100,7 +109,7 @@ namespace PainelAtalhos
             }
 
             var ring = Theme.Add(countdown, new BufferedPanel { BackColor = Theme.Card }, 66, 14, 236, 236);
-            ring.Paint += delegate(object sender, PaintEventArgs e) {
+            ring.Paint += delegate(object? sender, PaintEventArgs e) {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 var track = Rectangle.Inflate(ring.ClientRectangle, -10, -10);
                 using (var pen = new Pen(Theme.Badge, 8)) e.Graphics.DrawEllipse(pen, track);
@@ -137,7 +146,7 @@ namespace PainelAtalhos
                     ? Array.ConvertAll(File.ReadAllLines(schedulePath),
                         line => DateTime.ParseExact(line, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind))
                     : Array.Empty<DateTime>());
-                if (IsDisposed || schedule != null || input.TextLength != 0 || savingSchedule) return;
+                if (IsDisposed || scheduleEdited || schedule != null || input.TextLength != 0) return;
                 var restored = AlarmSchedule.Restore(punches, AlarmNow);
                 if (restored != null) ActivateSchedule(restored);
             }
@@ -150,6 +159,7 @@ namespace PainelAtalhos
         async Task<bool> SaveSchedule(AlarmSchedule? next)
         {
             if (savingSchedule || alert != null) return false;
+            scheduleEdited = true;
             savingSchedule = true;
             input.ReadOnly = true;
             try
@@ -223,20 +233,21 @@ namespace PainelAtalhos
 
         void CheckAlarms()
         {
-            if (schedule == null || RequiresSync || savingSchedule) return;
+            var current = schedule;
+            if (current == null || RequiresSync || savingSchedule) return;
             var now = AlarmNow;
-            foreach (var alarm in schedule.TakeDue(now, reportExpired: true)) pending.Enqueue(alarm);
+            foreach (var alarm in current.TakeDue(now, reportExpired: true)) pending.Enqueue(alarm);
             if (alert != null) return;
             int missed = 0;
             while (pending.TryDequeue(out var alarm))
             {
-                if (now < schedule.Punches[alarm.Index]) { ShowAlarm(alarm); break; }
+                if (now < current.Punches[alarm.Index]) { ShowAlarm(alarm, current); break; }
                 missed++;
             }
             if (missed > 0)
                 SetFeedback(missed == 1 ? "Um aviso venceu enquanto o app estava indisponível." :
                     missed + " avisos venceram enquanto o app estava indisponível.", true);
-            if (schedule.NextEvent() == null && pending.Count == 0) alarmTimer.Stop();
+            if (current.NextEvent() == null && pending.Count == 0) alarmTimer.Stop();
         }
 
         void Tick()
@@ -269,7 +280,7 @@ namespace PainelAtalhos
             }
             AlarmSchedule.AlarmEvent? next = schedule == null ? (AlarmSchedule.AlarmEvent?)null : schedule.NextEvent();
             float progress = alert == null ? 0f : 1f;
-            if (render && !outOfSync && alert == null && next.HasValue)
+            if (render && !outOfSync && alert == null && next.HasValue && schedule != null)
             {
                 DateTime end = next.Value.Time;
                 DateTime start = next.Value.Index == 0 ? end.AddMinutes(-5) : schedule.Punches[0];
@@ -284,7 +295,7 @@ namespace PainelAtalhos
             if (render && progress != ringProgress)
             {
                 ringProgress = progress;
-                clock.Parent.Invalidate();
+                clock.Parent?.Invalidate();
             }
             string remaining = outOfSync || !next.HasValue ? "--:--:--" :
                 TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling((next.Value.Time - now).TotalSeconds))).ToString(@"hh\:mm\:ss");
@@ -329,14 +340,19 @@ namespace PainelAtalhos
             if (args.Mode == PowerModes.Resume) RequestClockSync();
         }
 
-        void TimeChanged(object? sender, EventArgs args) => RequestClockSync();
+        void TimeChanged(object? sender, EventArgs args)
+        {
+            TimeZoneInfo.ClearCachedData();
+            RequestClockSync();
+        }
 
         void RequestClockSync()
         {
-            if (IsDisposed || !IsHandleCreated) return;
+            var host = FindForm();
+            if (IsDisposed || host?.IsHandleCreated != true) return;
             try
             {
-                BeginInvoke(() => {
+                host.BeginInvoke(() => {
                     if (IsDisposed) return;
                     if (syncingClock) syncAgain = true;
                     else SyncClock();
@@ -382,7 +398,7 @@ namespace PainelAtalhos
             return BreakNames[(index - 1) / 2] + (index % 2 == 0 ? " · Fim / retorno" : " · Início");
         }
 
-        void ShowAlarm(AlarmSchedule.AlarmEvent alarm)
+        void ShowAlarm(AlarmSchedule.AlarmEvent alarm, AlarmSchedule current)
         {
             if (AlarmRaised != null) AlarmRaised();
             int index = alarm.Index;
@@ -393,7 +409,7 @@ namespace PainelAtalhos
                 FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.CenterScreen,
                 BackColor = Theme.Canvas, TopMost = true, ControlBox = false, Font = Font };
             Theme.Label(alert, action, 20, 12, 320, 40, size: alarm.Reminder ? 13 : 15, bold: true);
-            Theme.Label(alert, "Batida às " + schedule.Punches[index].ToString("HH:mm") +
+            Theme.Label(alert, "Batida às " + current.Punches[index].ToString("HH:mm") +
                 (alarm.Reminder ? " · faltam 15s" : ""), 20, 53, 320, 30, Theme.Accent, 12);
             var window = alert;
             window.AcceptButton = Theme.Button(window, alarm.Reminder ? "Okay" : "Dei standby",
@@ -408,7 +424,7 @@ namespace PainelAtalhos
             window.Show(FindForm());
             window.Activate();
             Native.Flash(FindForm()?.Handle ?? window.Handle);
-            AlarmNotification?.Invoke(action, "Batida às " + schedule.Punches[index].ToString("HH:mm"));
+            AlarmNotification?.Invoke(action, "Batida às " + current.Punches[index].ToString("HH:mm"));
             if (sound != null) player.PlayLooping();
         }
 

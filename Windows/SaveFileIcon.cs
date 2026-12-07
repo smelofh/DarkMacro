@@ -24,7 +24,8 @@ namespace PainelAtalhos
                 string path = Path.Combine(folder, "DarkSave.ico");
                 if (!File.Exists(path))
                 {
-                    using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream("DarkSave.ico"))
+                    using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream("DarkSave.ico")
+                        ?? throw new IOException("Ícone de configuração indisponível."))
                     using (var target = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read))
                         source.CopyTo(target);
                 }

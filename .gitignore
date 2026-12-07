@@ -1,6 +1,15 @@
 /DarkMacro.exe
 /PainelAtalhos.tsv
 /darksave.dmacro
+/darksave.dmacro.*
+/PainelAtalhos.tsv.*
 /Trabalho.ahk
-/bin/
-/obj/
+bin/
+obj/
+*.pfx
+*.p12
+*.snk
+.vs/
+*.user
+*.log
+/Teste-4.1.1/
