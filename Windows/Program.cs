@@ -64,6 +64,20 @@ namespace PainelAtalhos
                     throw new InvalidOperationException("Falha ao comparar versões do GitHub.");
                 AlarmSchedule.Verify();
                 Directory.CreateDirectory(folder);
+                var nameTest = new Shortcut { Body = "{nome}" };
+                if (nameTest.Expand("JOÃO DA SILVA", 9) != "João da Silva")
+                    throw new InvalidOperationException("Capitalização do nome composto incorreta.");
+                if (nameTest.Expand("  JOÃO\r\n\tDA SILVA  ", 9) != "João da Silva")
+                    throw new InvalidOperationException("O nome não ficou em uma única linha.");
+                File.WriteAllText(configuration, "\r\nPainelAtalhos v2\t0\r\n\r\ntext\tTeste\t0\tF3\tOi\r\n");
+                if (SettingsStore.Read(configuration).Entries.Count != 1)
+                    throw new InvalidOperationException("Linhas vazias devem ser ignoradas.");
+                File.WriteAllText(configuration, "arquivo inválido");
+                _ = new SettingsStore(folder, folder).Load(out _);
+                if (!File.Exists(configuration + ".bak") || File.ReadAllText(configuration + ".bak") != "arquivo inválido")
+                    throw new InvalidOperationException("Configuração inválida sem backup.");
+                File.Delete(configuration);
+                File.Delete(configuration + ".bak");
                 File.WriteAllBytes(unsignedSample, new byte[] { 0x4D, 0x5A });
                 bool unsignedRejected = false;
                 try { UpdateSignature.PublisherKey(unsignedSample); }
@@ -107,6 +121,7 @@ namespace PainelAtalhos
             finally
             {
                 if (File.Exists(configuration)) File.Delete(configuration);
+                if (File.Exists(configuration + ".bak")) File.Delete(configuration + ".bak");
                 if (File.Exists(legacy)) File.Delete(legacy);
                 if (File.Exists(unsignedSample)) File.Delete(unsignedSample);
                 if (Directory.Exists(folder)) Directory.Delete(folder);

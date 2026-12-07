@@ -43,15 +43,25 @@ namespace PainelAtalhos
             return Regex.Replace(text, @"(?im)^Aqui é (?:o )?Sergio\b", "Aqui é o {seu-nome}");
         }
 
-        public string Expand(string input, int hour, string attendant = "")
+        public string Expand(string input, int hour, string attendant = "", bool firstNameOnly = false)
         {
-            var name = input.Trim(' ', '\t', '\r', '\n').ToLower(CultureInfo.CurrentCulture);
-            if (name.Length > 0) name = char.ToUpper(name[0], CultureInfo.CurrentCulture) + name.Substring(1);
+            var name = FormatName(input, firstNameOnly);
             var greeting = GreetingForHour(hour);
             string message = Body ?? "";
             if (Kind == "greeting") message = MigrateGreeting(message);
             return Regex.Replace(message, @"\{(?:nome|saudação|saudacao|atendente|seu-nome)\}",
                 m => m.Value == "{nome}" ? name : m.Value == "{atendente}" || m.Value == "{seu-nome}" ? attendant : greeting);
+        }
+
+        static string FormatName(string input, bool firstNameOnly)
+        {
+            var culture = CultureInfo.GetCultureInfo("pt-BR");
+            var words = Regex.Split(input.Trim().ToLower(culture), @"\s+");
+            if (firstNameOnly) return culture.TextInfo.ToTitleCase(words[0]);
+            for (int index = 0; index < words.Length; index++)
+                if (index == 0 || words[index] is not ("da" or "de" or "do" or "das" or "dos" or "e"))
+                    words[index] = culture.TextInfo.ToTitleCase(words[index]);
+            return string.Join(" ", words);
         }
 
         internal static string GreetingForHour(int hour)
@@ -140,6 +150,7 @@ namespace PainelAtalhos
         internal const string FileName = "darksave" + FileExtension;
         readonly string portable, local, legacyPortable, legacyLocal;
         string writePath;
+        string? unprotectedFile;
         public SettingsStore(string folder, string localFolder)
         {
             portable = Path.Combine(folder, FileName);
@@ -169,6 +180,12 @@ namespace PainelAtalhos
             catch (Exception error)
             {
                 notice = "Configuração inválida. Exibindo os padrões. " + error.Message;
+                try { Backup(source); }
+                catch (Exception backupError) when (backupError is IOException or UnauthorizedAccessException)
+                {
+                    unprotectedFile = source;
+                    notice += " O backup falhou e o arquivo original foi protegido.";
+                }
                 return Settings.Defaults();
             }
             if (source != writePath)
@@ -181,7 +198,7 @@ namespace PainelAtalhos
 
         public static Settings Read(string path)
         {
-            var lines = File.ReadAllLines(path, Encoding.UTF8);
+            var lines = File.ReadLines(path, Encoding.UTF8).Where(line => !string.IsNullOrWhiteSpace(line)).ToArray();
             if (lines.Length == 0) throw new InvalidDataException("Arquivo de configurações vazio.");
             bool legacy = lines[0] == "PainelAtalhos v1";
             if (!legacy && lines[0] != "PainelAtalhos v2\t0" && lines[0] != "PainelAtalhos v2\t1")
@@ -231,6 +248,8 @@ namespace PainelAtalhos
 
         public void Save(Settings settings)
         {
+            if (unprotectedFile == writePath)
+                throw new IOException("Faça backup do arquivo de configuração inválido antes de salvá-lo.");
             Directory.CreateDirectory(Path.GetDirectoryName(writePath));
             var temp = writePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -251,6 +270,17 @@ namespace PainelAtalhos
                 if (!Native.MoveFileEx(temp, writePath, 9)) throw new IOException("Não foi possível gravar a configuração.", Native.Error());
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        internal static void Backup(string path, string suffix = ".bak")
+        {
+            string destination = path + suffix;
+            if (File.Exists(destination))
+            {
+                if (File.ReadAllBytes(destination).SequenceEqual(File.ReadAllBytes(path))) return;
+                destination += "." + Guid.NewGuid().ToString("N");
+            }
+            File.Copy(path, destination);
         }
 
         static string Encode(string value) { return (value ?? "").Replace("%", "%25").Replace("\t", "%09").Replace("\r", "%0D").Replace("\n", "%0A"); }
