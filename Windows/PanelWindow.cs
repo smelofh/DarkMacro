@@ -31,7 +31,8 @@ namespace PainelAtalhos
         Form preview;
         readonly NotifyIcon tray;
         bool exitRequested, firstNameOnly;
-        Action saveAttendant;
+        Func<Task<bool>>? saveAttendant;
+        bool savingSettings, exitInProgress;
         readonly System.Windows.Forms.Timer greetingTimer = new System.Windows.Forms.Timer { Interval = 15000 };
         enum Section { Macros, Alarms }
 
@@ -60,10 +61,7 @@ namespace PainelAtalhos
                 startup.Checked = !startup.Checked;
             });
             trayMenu.Items.Add(startup);
-            trayMenu.Items.Add("Sair", null, (_, _) => {
-                exitRequested = true;
-                Close();
-            });
+            trayMenu.Items.Add("Sair", null, async (_, _) => await ExitFromTray());
             tray.DoubleClick += (_, _) => RestoreFromTray();
             Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) Hide(); };
             StartPosition = FormStartPosition.CenterScreen;
@@ -126,10 +124,15 @@ namespace PainelAtalhos
                 macrosTab.MarkSelected(current == Section.Macros);
                 alarmTab.MarkSelected(current == Section.Alarms);
             };
-            macrosTab = (ThemeButton)Theme.Button(sidebar, "Macros", 12, 100, 176, 42, () => switchTab(Section.Macros));
-            alarmTab = (ThemeButton)Theme.Button(sidebar, "Alarmes", 12, 146, 176, 42, () => {
-                if (current != Section.Macros || ConfirmDraft()) switchTab(Section.Alarms);
+            var navigation = Theme.Add(sidebar, new FlowLayoutPanel {
+                FlowDirection = FlowDirection.TopDown, WrapContents = false
+            }, 12, 100, 176, 88);
+            macrosTab = (ThemeButton)Theme.Button(navigation, "Macros", 0, 0, 176, 42, () => switchTab(Section.Macros));
+            alarmTab = (ThemeButton)Theme.Button(navigation, "Alarmes", 0, 0, 176, 42, async () => {
+                if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Alarms);
             });
+            macrosTab.Margin = new Padding(0, 0, 0, 4);
+            alarmTab.Margin = Padding.Empty;
             switchTab(Section.Macros);
             alarms.AlarmRaised += delegate {
                 RestoreFromTray();
@@ -138,13 +141,15 @@ namespace PainelAtalhos
             };
             alarms.AlarmNotification += (title, message) => tray.ShowBalloonTip(4000, title, message, ToolTipIcon.Info);
             Theme.Add(left, list, 10, 10, 230, 446);
-            list.SelectedIndexChanged += delegate {
+            list.SelectedIndexChanged += async delegate {
                 if (syncing || list.SelectedIndex == selected) return;
                 int row = list.SelectedIndex;
-                if (ConfirmDraft()) SelectRow(row);
+                if (await ConfirmDraft()) SelectRow(row);
                 else ResetSelection();
             };
-            Theme.Button(left, "+ Nova macro", 12, 464, 226, 36, () => { if (ConfirmDraft()) SelectRow(-1); });
+            Theme.Button(left, "+ Nova macro", 12, 464, 226, 36, async () => {
+                if (await ConfirmDraft()) SelectRow(-1);
+            });
 
             Theme.Label(right, "Nome", 20, 16, 446, 21, Theme.Muted);
             name = Theme.Edit(right, "Nome da macro", 20, 40, 446, 36);
@@ -193,7 +198,7 @@ namespace PainelAtalhos
             delete = Theme.Button(right, "Excluir", 20, 460, 100, 36, Delete);
             delete.ForeColor = Theme.Error;
             test = Theme.Button(right, "", 218, 460, 120, 36, Test);
-            Theme.Button(right, "Salvar", 346, 460, 120, 36, () => Save(), true);
+            Theme.Button(right, "Salvar", 346, 460, 120, 36, async () => await Save(), true);
 
             status = Theme.Label(this, "", 224, 607, 420, 47, Theme.Muted);
             var credit = Theme.Label(this, "Feito com amor por", 650, 623, 102, 20, Theme.Muted, 8);
@@ -203,7 +208,7 @@ namespace PainelAtalhos
                 Font = Theme.Font(8, true), AutoSize = true }, credit.Right + 4, 623, 75, 20);
             author.LinkClicked += delegate { Try(() => Native.Launch("https://www.instagram.com/s.melofh/")); };
             Theme.Label(this, "♥", author.Right + 4, 617, 22, 23, Color.FromArgb(255, 92, 104), 13);
-            DarkChrome.Attach(this, minimize: true);
+            Native.StyleTitleBar(this);
 
             hotkeys = new Hotkeys(this, Execute);
             RefreshRows(settings.Entries.Count == 0 ? -1 : 0);
@@ -226,6 +231,21 @@ namespace PainelAtalhos
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
+        }
+
+        async Task ExitFromTray()
+        {
+            if (exitInProgress || savingSettings) return;
+            exitInProgress = true;
+            try
+            {
+                if (!Visible) RestoreFromTray();
+                if (saveAttendant != null && !await saveAttendant()) return;
+                if (!await ConfirmDraft()) return;
+                exitRequested = true;
+                Close();
+            }
+            finally { exitInProgress = false; }
         }
 
         public bool PreFilterMessage(ref Message message)
@@ -270,28 +290,28 @@ namespace PainelAtalhos
                 editor.Focus();
                 editor.SelectAll();
             };
-            saveAttendant = () => {
-                if (!editing || String.IsNullOrWhiteSpace(editor.Text)) return;
+            saveAttendant = async () => {
+                if (!editing || String.IsNullOrWhiteSpace(editor.Text)) return true;
+                if (savingSettings) return false;
                 string value = editor.Text.Trim();
                 if (value != settings.Attendant)
                 {
                     try
                     {
                         var changed = new Settings(settings.Entries, settings.Active, value);
-                        store.Save(changed);
-                        settings = changed;
+                        await ChangeSettings(changed);
                     }
-                    catch (IOException error) { Report(error.Message, true); return; }
-                    catch (UnauthorizedAccessException error) { Report(error.Message, true); return; }
+                    catch (Exception error) { Report(error.Message, true); return false; }
                 }
                 editing = false;
                 refresh();
+                return true;
             };
-            editor.Leave += delegate { saveAttendant(); };
-            editor.KeyDown += delegate(object sender, KeyEventArgs e) {
+            editor.Leave += async delegate { await saveAttendant(); };
+            editor.KeyDown += async delegate(object? sender, KeyEventArgs e) {
                 if (e.KeyCode != Keys.Enter) return;
                 e.SuppressKeyPress = true;
-                saveAttendant();
+                await saveAttendant();
             };
             refresh();
         }
@@ -356,7 +376,7 @@ namespace PainelAtalhos
                 }, operation.Token);
                 if (closing || IsDisposed) return;
                 operation.Token.ThrowIfCancellationRequested();
-                if (!ConfirmDraft()) return;
+                if (!await ConfirmDraft()) return;
                 operation.Token.ThrowIfCancellationRequested();
                 Updates.StartInstaller(helper, targetPath, id, latest);
                 installing = true;
@@ -410,13 +430,6 @@ namespace PainelAtalhos
         }
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (saveAttendant != null) saveAttendant();
-            if (!installing && e.CloseReason == CloseReason.UserClosing && !ConfirmDraft())
-            {
-                exitRequested = false;
-                e.Cancel = true;
-                return;
-            }
             if (!installing && !exitRequested && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
@@ -539,8 +552,9 @@ namespace PainelAtalhos
             finally { syncing = false; }
         }
 
-        bool ConfirmDraft()
+        async Task<bool> ConfirmDraft()
         {
+            if (savingSettings) return false;
             var entry = ReadDraft();
             var saved = selected < 0 ? new Shortcut { Kind = "text", Name = "", Body = "" } : settings.Entries[selected];
             bool changed = entry.Name != saved.Name || entry.Binding != saved.Binding || entry.Kind != saved.Kind ||
@@ -549,14 +563,26 @@ namespace PainelAtalhos
             if (!changed) return true;
             var answer = Dialogs.ConfirmEdits(this);
             if (answer == DialogResult.Cancel) return false;
-            if (answer == DialogResult.Yes) return Save();
+            if (answer == DialogResult.Yes) return await Save();
             LoadRow(selected);
             return true;
         }
-        void ChangeSettings(Settings next)
+        async Task ChangeSettings(Settings next)
         {
-            hotkeys.Apply(next, () => store.Save(next));
-            settings = next;
+            if (savingSettings) throw new InvalidOperationException("Aguarde a gravação da configuração.");
+            savingSettings = true;
+            try
+            {
+                hotkeys.Apply(next, null);
+                try { await Task.Run(() => store.Save(next)); }
+                catch
+                {
+                    if (!closing) hotkeys.Apply(settings, null);
+                    throw;
+                }
+                settings = next;
+            }
+            finally { savingSettings = false; }
         }
         void UpdateActivity()
         {
@@ -564,17 +590,20 @@ namespace PainelAtalhos
             activity.ForeColor = settings.Active ? Theme.Accent : Theme.Muted;
             toggle.SetActive(settings.Active);
         }
-        void Toggle()
+        async void Toggle()
         {
-            Try(() => {
-                ChangeSettings(new Settings(settings.Entries, !settings.Active, settings.Attendant));
+            if (savingSettings) return;
+            try {
+                await ChangeSettings(new Settings(settings.Entries, !settings.Active, settings.Attendant));
                 UpdateActivity();
                 Report(settings.Active ? "Macros ativadas." : "Macros desativadas. Você ainda pode editar e testar pelo painel.");
-            });
+            }
+            catch (Exception error) { Report(error.Message, true); }
         }
         Shortcut OwnerOf(int binding) { return settings.Entries.Where((entry, index) => index != selected && entry.Binding == binding).FirstOrDefault(); }
-        bool Save()
+        async Task<bool> Save()
         {
+            if (savingSettings) return false;
             try {
                 var entry = ReadDraft();
                 var items = settings.Entries.ToList();
@@ -583,24 +612,25 @@ namespace PainelAtalhos
                     throw new InvalidDataException(entry.Caption + " já está atribuído a “" + owner.Name + "”.");
                 int row = selected < 0 ? items.Count : selected;
                 if (selected < 0) items.Add(entry); else items[row] = entry;
-                ChangeSettings(new Settings(items, settings.Active, settings.Attendant));
+                await ChangeSettings(new Settings(items, settings.Active, settings.Attendant));
                 RefreshRows(row);
                 Report("Salvo. " + entry.Caption + (settings.Active ? " já está ativo." : " fica pausado até você ativar as macros."));
                 return true;
             }
             catch (Exception error) { Report(error.Message, true); return false; }
         }
-        void Delete()
+        async void Delete()
         {
-            if (selected < 0 || IsDefaultMacro(selected)) return;
+            if (savingSettings || selected < 0 || IsDefaultMacro(selected)) return;
             if (!Dialogs.Notice(this, "Excluir macro", "Excluir “" + draft.Name + "”?", "Excluir")) return;
-            Try(() => {
+            try {
                 var items = settings.Entries.ToList();
                 items.RemoveAt(selected);
-                ChangeSettings(new Settings(items, settings.Active, settings.Attendant));
+                await ChangeSettings(new Settings(items, settings.Active, settings.Attendant));
                 RefreshRows(Math.Min(selected, items.Count - 1));
                 Report("Macro excluída.");
-            });
+            }
+            catch (Exception error) { Report(error.Message, true); }
         }
         void Test()
         {
@@ -631,7 +661,7 @@ namespace PainelAtalhos
         }
         async void Execute(Shortcut entry)
         {
-            if (busy || closing || !settings.Active) return;
+            if (busy || closing || savingSettings || !settings.Active) return;
             var active = Native.GetForegroundWindow();
             if (preview != null && active == preview.Handle) return;
             busy = true;

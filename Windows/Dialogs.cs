@@ -26,7 +26,7 @@ namespace PainelAtalhos
                     action != null ? 190 : 306, 156, 120, 36, () => dialog.DialogResult = DialogResult.Cancel, action == null);
                 if (action != null)
                     Theme.Button(dialog, action, 316, 156, 110, 36, () => dialog.DialogResult = DialogResult.Yes, true);
-                DarkChrome.Attach(dialog);
+                Native.StyleTitleBar(dialog);
                 dialog.Shown += delegate { ((Control)dialog.CancelButton).Focus(); };
                 return dialog.ShowDialog(owner) == DialogResult.Yes;
             }
@@ -45,7 +45,7 @@ namespace PainelAtalhos
                 dialog.CancelButton = Theme.Button(dialog, "Cancelar", 68, 155, 108, 36, () => dialog.DialogResult = DialogResult.Cancel);
                 Theme.Button(dialog, "Descartar", 184, 155, 108, 36, () => dialog.DialogResult = DialogResult.No);
                 dialog.AcceptButton = Theme.Button(dialog, "Salvar", 300, 155, 108, 36, () => dialog.DialogResult = DialogResult.Yes, true);
-                DarkChrome.Attach(dialog);
+                Native.StyleTitleBar(dialog);
                 return dialog.ShowDialog(owner);
             }
         }
@@ -69,7 +69,7 @@ namespace PainelAtalhos
             dialog.AcceptButton = choose;
             dialog.CancelButton = Theme.Button(dialog, "Cancelar", 324, 214, 120, 40,
                 () => dialog.DialogResult = DialogResult.Cancel);
-            DarkChrome.Attach(dialog);
+            Native.StyleTitleBar(dialog);
             return dialog.ShowDialog(owner) == DialogResult.OK && list.SelectedItem is Native.DestinationWindow destination
                 ? destination : null;
         }
@@ -120,7 +120,7 @@ namespace PainelAtalhos
             update();
             CancelButton = Theme.Button(this, "Fechar", 462, y + 182, 108, 34, Close, true);
             ClientSize = new Size(590, y + 236);
-            DarkChrome.Attach(this);
+            Native.StyleTitleBar(this);
         }
     }
 }

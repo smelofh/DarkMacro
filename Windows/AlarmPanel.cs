@@ -22,6 +22,7 @@ namespace PainelAtalhos
         NtpClock networkClock;
         readonly string schedulePath;
         bool syncingClock, syncAgain;
+        bool savingSchedule;
         readonly System.Diagnostics.Stopwatch syncTimer = System.Diagnostics.Stopwatch.StartNew();
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
@@ -52,18 +53,18 @@ namespace PainelAtalhos
             feedback = Theme.Label(form, Guide, 20, 9, 475, 29, Theme.Muted);
             var pasteInput = (FlattenPasteTextBox)Theme.Edit(form, "Horários do Workspace", 20, 47, 611, 40, false, true);
             input = pasteInput;
-            pasteInput.TextPasted += () => LoadSchedule();
-            input.KeyDown += (_, e) => {
+            pasteInput.TextPasted += async () => await LoadSchedule();
+            input.KeyDown += async (_, e) => {
                 if (e.KeyCode != Keys.Enter || input.ReadOnly) return;
                 e.SuppressKeyPress = true;
-                LoadSchedule();
+                await LoadSchedule();
             };
-            firstColumn = Theme.Button(form, "1ª coluna", 520, 9, 100, 30, () => LoadSchedule(false));
-            secondColumn = Theme.Button(form, "2ª coluna", 632, 9, 100, 30, () => LoadSchedule(true));
+            firstColumn = Theme.Button(form, "1ª coluna", 520, 9, 100, 30, async () => await LoadSchedule(false));
+            secondColumn = Theme.Button(form, "2ª coluna", 632, 9, 100, 30, async () => await LoadSchedule(true));
             firstColumn.Visible = secondColumn.Visible = false;
             input.TextChanged += (_, _) => firstColumn.Visible = secondColumn.Visible = false;
-            clear = Theme.Button(form, "Limpar", 649, 49, 83, 36, () => {
-                if (!SaveSchedule(null)) return;
+            clear = Theme.Button(form, "Limpar", 649, 49, 83, 36, async () => {
+                if (!await SaveSchedule(null)) return;
                 input.Clear();
                 schedule = null;
                 pending.Clear();
@@ -136,7 +137,7 @@ namespace PainelAtalhos
                     ? Array.ConvertAll(File.ReadAllLines(schedulePath),
                         line => DateTime.ParseExact(line, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind))
                     : Array.Empty<DateTime>());
-                if (IsDisposed || schedule != null) return;
+                if (IsDisposed || schedule != null || input.TextLength != 0 || savingSchedule) return;
                 var restored = AlarmSchedule.Restore(punches, AlarmNow);
                 if (restored != null) ActivateSchedule(restored);
             }
@@ -146,24 +147,37 @@ namespace PainelAtalhos
             }
         }
 
-        bool SaveSchedule(AlarmSchedule? next)
+        async Task<bool> SaveSchedule(AlarmSchedule? next)
         {
-            var temporary = schedulePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            if (savingSchedule || alert != null) return false;
+            savingSchedule = true;
+            input.ReadOnly = true;
             try
             {
-                if (next == null) File.Delete(schedulePath);
-                else
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(schedulePath)!);
-                    File.WriteAllLines(temporary, Array.ConvertAll(next.Punches, date => date.ToString("O", CultureInfo.InvariantCulture)));
-                    File.Move(temporary, schedulePath, overwrite: true);
-                }
-                return true;
+                await Task.Run(() => WriteSchedule(next));
+                return !IsDisposed;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                SetFeedback("Não foi possível salvar a jornada: " + error.Message, true);
+                if (!IsDisposed) SetFeedback("Não foi possível salvar a jornada: " + error.Message, true);
                 return false;
+            }
+            finally
+            {
+                savingSchedule = false;
+                if (!IsDisposed) input.ReadOnly = alert != null;
+            }
+        }
+
+        void WriteSchedule(AlarmSchedule? next)
+        {
+            if (next == null) { if (File.Exists(schedulePath)) File.Delete(schedulePath); return; }
+            var temporary = schedulePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(schedulePath)!);
+                File.WriteAllLines(temporary, Array.ConvertAll(next.Punches, date => date.ToString("O", CultureInfo.InvariantCulture)));
+                File.Move(temporary, schedulePath, overwrite: true);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
@@ -179,9 +193,9 @@ namespace PainelAtalhos
             CheckAlarms();
         }
 
-        void LoadSchedule(bool? useSecondColumn = null)
+        async Task LoadSchedule(bool? useSecondColumn = null)
         {
-            if (alert != null) return;
+            if (alert != null || savingSchedule) return;
             firstColumn.Visible = secondColumn.Visible = false;
             if (string.IsNullOrWhiteSpace(input.Text))
             {
@@ -191,7 +205,7 @@ namespace PainelAtalhos
             try
             {
                 var candidate = AlarmSchedule.Parse(input.Text, AlarmNow, useSecondColumn);
-                if (SaveSchedule(candidate)) ActivateSchedule(candidate);
+                if (await SaveSchedule(candidate)) ActivateSchedule(candidate);
             }
             catch (AlarmSchedule.AmbiguousScheduleException)
             {
@@ -209,7 +223,7 @@ namespace PainelAtalhos
 
         void CheckAlarms()
         {
-            if (schedule == null || RequiresSync) return;
+            if (schedule == null || RequiresSync || savingSchedule) return;
             var now = AlarmNow;
             foreach (var alarm in schedule.TakeDue(now, reportExpired: true)) pending.Enqueue(alarm);
             if (alert != null) return;
@@ -390,7 +404,7 @@ namespace PainelAtalhos
                 input.ReadOnly = false;
                 clear.Enabled = true;
             };
-            DarkChrome.Attach(window, close: false);
+            Native.StyleTitleBar(window);
             window.Show(FindForm());
             window.Activate();
             Native.Flash(FindForm()?.Handle ?? window.Handle);

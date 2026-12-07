@@ -76,6 +76,12 @@ namespace PainelAtalhos
             DwmSetWindowAttribute(window, 34, ref border, 4);
         }
 
+        internal static void StyleTitleBar(Form window)
+        {
+            window.HandleCreated += (_, _) => DarkTitle(window.Handle);
+            if (window.IsHandleCreated) DarkTitle(window.Handle);
+        }
+
         internal readonly record struct DestinationWindow(IntPtr Handle, uint ProcessId, string Title, string ProcessName)
         {
             public override string ToString() => $"{Title} — {ProcessName} (PID {ProcessId})";
