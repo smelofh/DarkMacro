@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace PainelAtalhos
 {
-    internal sealed class AlarmSchedule
+    internal sealed partial class AlarmSchedule
     {
         public readonly DateTime[] Punches;
         readonly bool[] handled = new bool[8];
@@ -36,9 +36,13 @@ namespace PainelAtalhos
         }
 
         private const int DuplicateWindowMinutes = 10;
-        private static readonly Regex CellPattern = new Regex(
-            @"(?<![\d:])(\d{1,2})[:hH](\d{2})(?![\d:])|(?<![\d:])[-–—_]{1,}\s*[:：]\s*[-–—_]{1,}(?![\d:])",
-            RegexOptions.CultureInvariant);
+        [GeneratedRegex(@"(?<![\d:])(\d{1,2})[:hH](\d{2})(?![\d:])|(?<![\d:])[-–—_]{1,}\s*[:：]\s*[-–—_]{1,}(?![\d:])",
+            RegexOptions.CultureInvariant)]
+        private static partial Regex CellPattern();
+
+        [GeneratedRegex(@"\b(previst[oa]s?|realizad[oa]s?)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex ColumnLabel();
 
         AlarmSchedule(DateTime[] punches, DateTime now)
         {
@@ -85,9 +89,8 @@ namespace PainelAtalhos
 
         static bool? ReadColumnOrder(string text)
         {
-            var firstTime = CellPattern.Match(text);
-            var labels = Regex.Matches(text[..firstTime.Index], @"\b(previst[oa]s?|realizad[oa]s?)\b",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            var firstTime = CellPattern().Match(text);
+            var labels = ColumnLabel().Matches(text[..firstTime.Index]);
             if (labels.Count != 2) return null;
             bool firstIsPlanned = labels[0].Value.StartsWith("previst", StringComparison.OrdinalIgnoreCase);
             bool secondIsPlanned = labels[1].Value.StartsWith("previst", StringComparison.OrdinalIgnoreCase);
@@ -97,7 +100,7 @@ namespace PainelAtalhos
         private static List<ScheduleCell> ReadCells(string text)
         {
             var cells = new List<ScheduleCell>();
-            foreach (Match match in CellPattern.Matches(text))
+            foreach (Match match in CellPattern().Matches(text))
             {
                 var cell = new ScheduleCell();
                 if (match.Groups[1].Success)

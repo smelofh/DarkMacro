@@ -57,6 +57,7 @@ namespace PainelAtalhos
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] data, int size);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr handle, string subApp, string? subList);
@@ -201,7 +202,8 @@ namespace PainelAtalhos
 
         static Input KeyInput(Keys key, bool up)
         {
-            return new Input { Type = 1, Data = new InputData { Key = new Keyboard { Key = (ushort)key, Flags = up ? 2u : 0u } } };
+            return new Input { Type = 1, Data = new InputData { Key = new Keyboard {
+                Key = (ushort)key, Scan = (ushort)MapVirtualKey((uint)key, 0), Flags = up ? 2u : 0u } } };
         }
 
         public static void Click(int x, int y)

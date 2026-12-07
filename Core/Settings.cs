@@ -10,7 +10,7 @@ using System.Text.Json.Serialization;
 
 namespace PainelAtalhos
 {
-    internal sealed class Shortcut
+    internal sealed partial class Shortcut
     {
         public string Kind = "", Name = "", Key = "", Body = "", Title = "";
         public int Modifiers, X, Y;
@@ -28,21 +28,31 @@ namespace PainelAtalhos
             }
         }
 
+        [GeneratedRegex(@"\r\n\n+")] private static partial Regex ExtraNewlines();
+        [GeneratedRegex(@"\r\n|\r|\n")] private static partial Regex AnyNewline();
+        [GeneratedRegex(@"(?im)^Aqui é (?:o )?Sergio\b", RegexOptions.CultureInvariant)]
+        private static partial Regex GreetingMigration();
+        [GeneratedRegex(@"\{(?:nome|saudação|saudacao|atendente|seu[-_]nome)\}", RegexOptions.CultureInvariant)]
+        private static partial Regex Placeholder();
+        [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)] private static partial Regex Whitespace();
+        [GeneratedRegex(@"^F(?:[1-9]|1[0-9]|2[0-4])$", RegexOptions.CultureInvariant)]
+        private static partial Regex FunctionKey();
+
         public Shortcut Copy() { return (Shortcut)MemberwiseClone(); }
         public static string DestinationName(string title) { return title.Length == 0 ? "Enviar seleção" : "Enviar seleção ao " + title; }
 
         public static string NormalizeBody(string text)
         {
             // Configurações antigas podem ter LFs extras depois de uma quebra do Windows.
-            text = Regex.Replace(text, @"\r\n\n+", "\r\n");
-            return Regex.Replace(text, @"\r\n|\r|\n", "\r\n");
+            text = ExtraNewlines().Replace(text, "\r\n");
+            return AnyNewline().Replace(text, "\r\n");
         }
 
         [JsonIgnore] public bool UsesName => Body.Contains("{nome}", StringComparison.Ordinal);
 
         internal static string MigrateGreeting(string text)
         {
-            return Regex.Replace(text, @"(?im)^Aqui é (?:o )?Sergio\b", "Aqui é o {seu_nome}");
+            return GreetingMigration().Replace(text, "Aqui é o {seu_nome}");
         }
 
         public string Expand(string input, int hour, string attendant = "", bool firstNameOnly = false)
@@ -51,7 +61,7 @@ namespace PainelAtalhos
             var greeting = GreetingForHour(hour);
             string message = Body ?? "";
             if (Kind == "greeting") message = MigrateGreeting(message);
-            return Regex.Replace(message, @"\{(?:nome|saudação|saudacao|atendente|seu[-_]nome)\}", m => m.Value switch {
+            return Placeholder().Replace(message, m => m.Value switch {
                 "{nome}" => name,
                 "{atendente}" or "{seu-nome}" or "{seu_nome}" => attendant,
                 _ => greeting
@@ -61,7 +71,7 @@ namespace PainelAtalhos
         static string FormatName(string input, bool firstNameOnly)
         {
             var culture = CultureInfo.GetCultureInfo("pt-BR");
-            var words = Regex.Split(input.Trim().ToLower(culture), @"\s+");
+            var words = Whitespace().Split(input.Trim().ToLower(culture));
             if (firstNameOnly) return culture.TextInfo.ToTitleCase(words[0]);
             for (int index = 0; index < words.Length; index++)
                 if (index == 0 || words[index] is not ("da" or "de" or "do" or "das" or "dos" or "e"))
@@ -80,7 +90,7 @@ namespace PainelAtalhos
         public static int ParseKey(string key)
         {
             if (string.IsNullOrEmpty(key)) return 0;
-            if (Regex.IsMatch(key, @"^F(?:[1-9]|1[0-9]|2[0-4])$"))
+            if (FunctionKey().IsMatch(key))
                 return FirstFunctionKey + int.Parse(key.AsSpan(1), CultureInfo.InvariantCulture) - 1;
             if (key.Length == 1 && key[0] is (>= 'A' and <= 'Z') or (>= '0' and <= '9')) return key[0];
             return key switch {

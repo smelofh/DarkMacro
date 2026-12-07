@@ -3,10 +3,13 @@ using System.Text.RegularExpressions;
 
 namespace PainelAtalhos
 {
-    internal static class ReleaseMetadata
+    internal static partial class ReleaseMetadata
     {
         internal sealed record Release(Version Version, Uri DownloadUrl, string Sha256, long Size);
         internal const string ReleasesUrl = "https://github.com/smelofh/DarkMacro/releases/";
+
+        [GeneratedRegex(@"^sha256:[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant)]
+        private static partial Regex Sha256Digest();
 
         internal static Release? ReadRelease(JsonElement root, Version installed)
         {
@@ -30,7 +33,7 @@ namespace PainelAtalhos
                     !asset.TryGetProperty("size", out var sizeElement) || sizeElement.ValueKind != JsonValueKind.Number)
                     throw new InvalidDataException("A versão publicada precisa incluir DarkMacro.exe com SHA-256.");
                 var digest = digestElement.GetString() ?? "";
-                if (!sizeElement.TryGetInt64(out var size) || !Regex.IsMatch(digest, "^sha256:[0-9a-fA-F]{64}$") ||
+                if (!sizeElement.TryGetInt64(out var size) || !Sha256Digest().IsMatch(digest) ||
                     size <= 0 || size > 128 * 1024 * 1024)
                     throw new InvalidDataException("A versão publicada precisa incluir DarkMacro.exe com SHA-256.");
                 return new Release(version, url, digest[7..], size);
@@ -38,12 +41,15 @@ namespace PainelAtalhos
             throw new InvalidDataException("A versão publicada precisa incluir DarkMacro.exe com SHA-256.");
         }
 
+        [GeneratedRegex(@"^[vV]?\d+\.\d+\.\d+(\.\d+)?$", RegexOptions.CultureInvariant)]
+        private static partial Regex ReleaseTag();
+
         internal static string? ExtractTag(string location)
         {
             const string prefix = ReleasesUrl + "tag/";
             if (!location.StartsWith(prefix, StringComparison.Ordinal)) return null;
             var tag = location[prefix.Length..].Split('?', '#')[0];
-            return Regex.IsMatch(tag, @"^[vV]?\d+\.\d+\.\d+(\.\d+)?$") ? tag : null;
+            return ReleaseTag().IsMatch(tag) ? tag : null;
         }
 
         internal static bool TryParseVersion(string tag, out Version version)

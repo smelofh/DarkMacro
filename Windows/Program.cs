@@ -58,7 +58,19 @@ namespace PainelAtalhos
             {
                 var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DarkMacro");
                 Directory.CreateDirectory(folder);
-                File.AppendAllText(Path.Combine(folder, "erros.log"), $"{DateTimeOffset.Now:O} {error}{Environment.NewLine}");
+                var path = Path.Combine(folder, "erros.log");
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (info.Exists && info.Length > 1024 * 1024)
+                    {
+                        var previous = path + ".1";
+                        if (File.Exists(previous)) File.Delete(previous);
+                        File.Move(path, previous);
+                    }
+                }
+                catch (Exception rotateError) when (rotateError is IOException or UnauthorizedAccessException) { }
+                File.AppendAllText(path, $"{DateTimeOffset.Now:O} {error}{Environment.NewLine}");
             }
             catch (Exception logError) when (logError is IOException or UnauthorizedAccessException) { }
             MessageBox.Show("O DarkMacro encontrou um erro. Consulte erros.log na pasta DarkMacro do LocalAppData.",

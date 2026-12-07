@@ -236,10 +236,11 @@ namespace PainelAtalhos
         void RestoreFromTray()
         {
             if (closing || IsDisposed) return;
+            Opacity = 0;
             WindowState = FormWindowState.Normal;
             Show();
             if (Native.IsIconic(Handle)) Native.ShowWindow(Handle, 9);
-            RevealFirstFrame();
+            BeginInvoke(RevealFirstFrame);
             Activate();
         }
 
