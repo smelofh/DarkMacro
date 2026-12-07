@@ -16,7 +16,7 @@ namespace PainelAtalhos
         readonly ShortcutList list = new ShortcutList();
         readonly Label status, activity, horizontalOffset, verticalOffset, legacyKey;
         readonly TextBox name, target;
-        readonly EmojiTextBox body;
+        readonly TextBox body;
         readonly Button test, delete;
         readonly ThemeButton[] keys = new ThemeButton[12];
         readonly MacroSwitch toggle, selectionMode, pressEnter;
@@ -29,17 +29,43 @@ namespace PainelAtalhos
         int selected = -1;
         bool syncing, busy, closing, installing;
         Form preview;
+        readonly NotifyIcon tray;
+        bool exitRequested, firstNameOnly;
         Action saveAttendant;
         readonly System.Windows.Forms.Timer greetingTimer = new System.Windows.Forms.Timer { Interval = 15000 };
         enum Section { Macros, Alarms }
 
-        public PanelWindow(SettingsStore store, Settings settings, string notice)
+        public PanelWindow(SettingsStore store, Settings settings, string notice, string localFolder, bool startInTray)
         {
             this.store = store;
             this.settings = settings;
             string version = "v" + typeof(PanelWindow).Assembly.GetName().Version.ToString(3);
             Text = "DarkMacro · " + version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            var trayMenu = new ContextMenuStrip();
+            tray = new NotifyIcon { Icon = Icon ?? SystemIcons.Application, Text = "DarkMacro", ContextMenuStrip = trayMenu, Visible = true };
+            trayMenu.Items.Add("Abrir DarkMacro", null, (_, _) => RestoreFromTray());
+            var firstName = new ToolStripMenuItem("Usar só o primeiro nome") {
+                Checked = DesktopPreferences.FirstNameOnly
+            };
+            firstNameOnly = firstName.Checked;
+            firstName.Click += (_, _) => Try(() => {
+                DesktopPreferences.FirstNameOnly = !firstNameOnly;
+                firstName.Checked = firstNameOnly = !firstNameOnly;
+            });
+            trayMenu.Items.Add(firstName);
+            var startup = new ToolStripMenuItem("Iniciar com o Windows") { Checked = DesktopPreferences.StartWithWindows };
+            startup.Click += (_, _) => Try(() => {
+                DesktopPreferences.StartWithWindows = !startup.Checked;
+                startup.Checked = !startup.Checked;
+            });
+            trayMenu.Items.Add(startup);
+            trayMenu.Items.Add("Sair", null, (_, _) => {
+                exitRequested = true;
+                Close();
+            });
+            tray.DoubleClick += (_, _) => RestoreFromTray();
+            Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) Hide(); };
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1000, 660);
             AutoScaleDimensions = new SizeF(96, 96);
@@ -67,7 +93,7 @@ namespace PainelAtalhos
 
             var left = Theme.Add(this, new Card(), 224, 88, 250, 514);
             var right = Theme.Add(this, new Card(), 490, 88, 486, 514);
-            alarms = Theme.Add(this, new AlarmPanel(), 224, 88, 752, 514);
+            alarms = Theme.Add(this, new AlarmPanel(localFolder), 224, 88, 752, 514);
             AddAttendantEditor(sidebar);
             var nextAlarm = Theme.Label(this, "Próximo alarme · —", 739, 23, 237, 40, Theme.Accent, 11, true);
             nextAlarm.TextAlign = ContentAlignment.MiddleRight;
@@ -106,7 +132,7 @@ namespace PainelAtalhos
             });
             switchTab(Section.Macros);
             alarms.AlarmRaised += delegate {
-                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                RestoreFromTray();
                 switchTab(Section.Alarms);
                 Activate();
             };
@@ -141,7 +167,8 @@ namespace PainelAtalhos
             Theme.Label(messages, "Mensagem", 0, 0, 446, 22, Theme.Muted);
             var bodyFrame = Theme.Add(messages, new EditFrame(highlightFocus: false), 0, 26, 446, 181);
             bodyFrame.Padding = new Padding(11, 9, 6, 8);
-            body = new EmojiTextBox(false) { Dock = DockStyle.Fill, AccessibleName = "Mensagem" };
+            body = Theme.MessageEditor(false);
+            body.Dock = DockStyle.Fill;
             bodyFrame.Controls.Add(body);
             Theme.Label(messages, "{saudacao}   {nome}   {seu-nome}", 0, 215, 446, 23, Theme.Muted, 8.5f);
 
@@ -188,7 +215,16 @@ namespace PainelAtalhos
                     "Macros desativadas. Você ainda pode editar e testar pelo painel.") : notice, notice.Length != 0);
             };
             Shown += delegate { CheckUpdates(false); };
+            Shown += async (_, _) => await alarms.RestoreSchedule();
+            if (startInTray) Shown += (_, _) => Hide();
             Application.AddMessageFilter(this);
+        }
+
+        void RestoreFromTray()
+        {
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
         }
 
         public bool PreFilterMessage(ref Message message)
@@ -263,6 +299,9 @@ namespace PainelAtalhos
         {
             if (disposing)
             {
+                tray.Visible = false;
+                tray.ContextMenuStrip?.Dispose();
+                tray.Dispose();
                 greetingTimer.Dispose();
                 Application.RemoveMessageFilter(this);
             }
@@ -354,7 +393,14 @@ namespace PainelAtalhos
             if (saveAttendant != null) saveAttendant();
             if (!installing && e.CloseReason == CloseReason.UserClosing && !ConfirmDraft())
             {
+                exitRequested = false;
                 e.Cancel = true;
+                return;
+            }
+            if (!installing && !exitRequested && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
                 return;
             }
             closing = true;
@@ -558,7 +604,7 @@ namespace PainelAtalhos
         void Preview(Shortcut entry, string fromKey)
         {
             if (preview != null) preview.Close();
-            var form = new PreviewWindow(entry, fromKey, Icon, settings.Attendant, () => alarms.AlarmNow.Hour);
+            var form = new PreviewWindow(entry, fromKey, Icon, settings.Attendant, () => alarms.AlarmNow.Hour, firstNameOnly);
             preview = form;
             form.FormClosed += delegate { if (preview == form) preview = null; };
             form.Show(this);
@@ -583,7 +629,9 @@ namespace PainelAtalhos
                     if (entry.UsesName && input.Trim(' ', '\t', '\r', '\n').Length == 0)
                         throw new InvalidOperationException("Copie o nome do entregador antes de usar " + entry.Caption + ".");
                     if (!CanSend(active)) return;
-                    await MacroClipboard.WriteText(entry.Expand(input, alarms.AlarmNow.Hour, settings.Attendant));
+                    await Native.WaitForModifiers();
+                    if (!CanSend(active)) return;
+                    await MacroClipboard.WriteText(entry.Expand(input, alarms.AlarmNow.Hour, settings.Attendant, firstNameOnly));
                     if (CanSend(active)) Native.Press(Keys.V, true);
                 }
             }
@@ -620,6 +668,7 @@ namespace PainelAtalhos
         async Task SendSelection(Shortcut entry, IntPtr source)
         {
             var destination = ResolveDestination(entry.Title);
+            await Native.WaitForModifiers();
             if (!CanSend(source)) return;
             uint beforeCopy = MacroClipboard.GetClipboardSequenceNumber();
             Native.Press(Keys.C, true);

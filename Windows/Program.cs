@@ -33,7 +33,7 @@ namespace PainelAtalhos
                     string notice;
                     var settings = store.Load(out notice);
                     SaveFileIcon.Register(localFolder);
-                    using (var window = new PanelWindow(store, settings, notice)) Application.Run(window);
+                    using (var window = new PanelWindow(store, settings, notice, localFolder, args.Contains("--bandeja"))) Application.Run(window);
                     return 0;
                 }
                 catch (Exception error)

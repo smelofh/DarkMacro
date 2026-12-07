@@ -144,8 +144,21 @@ namespace PainelAtalhos
             Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = true });
         }
 
+        internal static async Task WaitForModifiers()
+        {
+            var elapsed = Stopwatch.StartNew();
+            while (CurrentModifiers() != 0)
+            {
+                if (elapsed.ElapsedMilliseconds >= 1500)
+                    throw new InvalidOperationException("Solte as teclas modificadoras para usar a macro.");
+                await Task.Delay(15);
+            }
+        }
+
         public static void Press(Keys key, bool ctrl = false)
         {
+            if (CurrentModifiers() != 0)
+                throw new InvalidOperationException("Solte as teclas modificadoras para usar a macro.");
             var inputs = new List<Input>();
             bool pressCtrl = ctrl && !Down(17);
             if (pressCtrl) inputs.Add(KeyInput(Keys.ControlKey, false));

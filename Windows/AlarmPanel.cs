@@ -7,6 +7,7 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Globalization;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace PainelAtalhos
 {
@@ -19,6 +20,8 @@ namespace PainelAtalhos
         readonly Label currentTime, currentDate, clockWarning;
         readonly Button clear, firstColumn, secondColumn;
         NtpClock networkClock;
+        readonly string schedulePath;
+        bool syncingClock, syncAgain;
         readonly System.Diagnostics.Stopwatch syncTimer = System.Diagnostics.Stopwatch.StartNew();
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
@@ -38,8 +41,9 @@ namespace PainelAtalhos
         public bool RequiresSync { get; private set; }
         const string Guide = "Cole os horários da folha de ponto para ativar os alarmes.";
 
-        public AlarmPanel()
+        public AlarmPanel(string localFolder)
         {
+            schedulePath = Path.Combine(localFolder, "DarkMacro", "jornada.txt");
             player = new SoundPlayer(sound);
             DoubleBuffered = true;
             BackColor = Theme.Canvas;
@@ -58,6 +62,7 @@ namespace PainelAtalhos
             firstColumn.Visible = secondColumn.Visible = false;
             input.TextChanged += (_, _) => firstColumn.Visible = secondColumn.Visible = false;
             clear = Theme.Button(form, "Limpar", 649, 49, 83, 36, () => {
+                if (!SaveSchedule(null)) return;
                 input.Clear();
                 schedule = null;
                 pending.Clear();
@@ -115,6 +120,59 @@ namespace PainelAtalhos
             alarmTimer.Tick += delegate { CheckAlarms(); };
             timer.Tick += delegate { Tick(); };
             timer.Start();
+            SystemEvents.PowerModeChanged += ResumeClock;
+            SystemEvents.TimeChanged += TimeChanged;
+        }
+
+        internal async Task RestoreSchedule()
+        {
+            try
+            {
+                var punches = await Task.Run(() => File.Exists(schedulePath)
+                    ? Array.ConvertAll(File.ReadAllLines(schedulePath),
+                        line => DateTime.ParseExact(line, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind))
+                    : Array.Empty<DateTime>());
+                if (IsDisposed || schedule != null) return;
+                var restored = AlarmSchedule.Restore(punches, AlarmNow);
+                if (restored != null) ActivateSchedule(restored);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException)
+            {
+                if (!IsDisposed) SetFeedback("Não foi possível restaurar a jornada. Cole os horários novamente.", true);
+            }
+        }
+
+        bool SaveSchedule(AlarmSchedule? next)
+        {
+            var temporary = schedulePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                if (next == null) File.Delete(schedulePath);
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(schedulePath)!);
+                    File.WriteAllLines(temporary, Array.ConvertAll(next.Punches, date => date.ToString("O", CultureInfo.InvariantCulture)));
+                    File.Move(temporary, schedulePath, overwrite: true);
+                }
+                return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                SetFeedback("Não foi possível salvar a jornada: " + error.Message, true);
+                return false;
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
+        void ActivateSchedule(AlarmSchedule next)
+        {
+            input.Text = next.FormattedPunches();
+            pending.Clear();
+            schedule = next;
+            SetFeedback("Jornada salva. Os alarmes ficam ativos na bandeja.", false, Theme.Accent);
+            alarmTimer.Start();
+            Tick();
+            CheckAlarms();
         }
 
         void LoadSchedule(bool? useSecondColumn = null)
@@ -129,13 +187,7 @@ namespace PainelAtalhos
             try
             {
                 var candidate = AlarmSchedule.Parse(input.Text, AlarmNow, useSecondColumn);
-                input.Text = candidate.FormattedPunches();
-                pending.Clear();
-                schedule = candidate;
-                SetFeedback("Alarmes ativos enquanto o DarkMacro estiver aberto.", false, Theme.Accent);
-                alarmTimer.Start();
-                Tick();
-                CheckAlarms();
+                if (SaveSchedule(candidate)) ActivateSchedule(candidate);
             }
             catch (AlarmSchedule.AmbiguousScheduleException)
             {
@@ -237,12 +289,42 @@ namespace PainelAtalhos
 
         async void SyncClock()
         {
+            if (syncingClock) return;
+            syncingClock = true;
             nextSync = TimeSpan.MaxValue;
-            NtpClock clock = null;
+            NtpClock? clock = null;
             try { clock = await Task.Run(() => NtpClock.Query()); }
             catch { }
-            networkClock = clock;
+            syncingClock = false;
+            if (IsDisposed) return;
+            if (clock != null) networkClock = clock;
             nextSync = syncTimer.Elapsed.Add(TimeSpan.FromMinutes(clock == null ? 2 : 30));
+            if (syncAgain)
+            {
+                syncAgain = false;
+                SyncClock();
+            }
+        }
+
+        void ResumeClock(object? sender, PowerModeChangedEventArgs args)
+        {
+            if (args.Mode == PowerModes.Resume) RequestClockSync();
+        }
+
+        void TimeChanged(object? sender, EventArgs args) => RequestClockSync();
+
+        void RequestClockSync()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke(() => {
+                    if (IsDisposed) return;
+                    if (syncingClock) syncAgain = true;
+                    else SyncClock();
+                });
+            }
+            catch (InvalidOperationException) { } // A janela foi fechada.
         }
 
         public async void SyncWindows(Button syncWindows)
@@ -310,6 +392,8 @@ namespace PainelAtalhos
         protected override void Dispose(bool disposing)
         {
             if (disposing) {
+                SystemEvents.PowerModeChanged -= ResumeClock;
+                SystemEvents.TimeChanged -= TimeChanged;
                 timer.Dispose();
                 alarmTimer.Dispose();
                 if (alert != null) alert.Close();

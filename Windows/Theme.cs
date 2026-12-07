@@ -16,6 +16,11 @@ namespace PainelAtalhos
 
         public static Font Font(float size, bool bold = false) { return new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular); }
         public static Font EmojiFont(float size, bool bold = false) { return new Font("Segoe UI Emoji", size, bold ? FontStyle.Bold : FontStyle.Regular); }
+        public static TextBox MessageEditor(bool readOnly) => new() {
+            Multiline = true, ReadOnly = readOnly, AcceptsReturn = !readOnly, WordWrap = true,
+            Font = EmojiFont(9.75f), BackColor = Field, ForeColor = Text,
+            BorderStyle = BorderStyle.None, AccessibleName = "Mensagem"
+        };
         public static bool ContainsEmoji(string text)
         {
             if (text == null) return false;
