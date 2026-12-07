@@ -14,5 +14,6 @@ obj/
 *.log
 /Teste-4.1.1/
 /Teste-4.1.2/
+/Teste-4.1.4/
 *.tmp
 TestResults/

@@ -675,9 +675,10 @@ namespace PainelAtalhos
             }
             catch (Exception error) { Report(error.Message, true); }
         }
-        void Test()
+        async void Test()
         {
-            Try(() => {
+            try
+            {
                 var entry = ReadDraft();
                 if (!entry.IsDestination) { Preview(entry, null); return; }
                 Settings.ValidateDestination(entry);
@@ -685,14 +686,12 @@ namespace PainelAtalhos
                 if (matches.Count == 0) throw new InvalidOperationException("Abra a janela de destino para testar a posição.");
                 var chosen = matches.Count == 1 ? matches[0] : Dialogs.SelectDestination(this, matches);
                 if (chosen == null) return;
-                var point = DestinationPoint(entry, chosen.Value.Handle);
-                Native.Activate(chosen.Value.Handle);
-                if (!Native.IsDestinationActive(chosen.Value))
-                    throw new InvalidOperationException("Não foi possível ativar a janela de destino.");
+                if (await WaitForDestination(entry, Handle, chosen.Value, requireMacros: false) is not { } point) return;
                 if (!Native.SetCursorPos(point.X, point.Y)) throw Native.Error();
                 destinations[entry.Title] = chosen.Value;
                 Report("Posição conferida. Salve para usar esses ajustes na macro.");
-            });
+            }
+            catch (Exception error) { Report(error.Message, true); }
         }
         void Preview(Shortcut entry, string? fromKey)
         {
@@ -702,11 +701,18 @@ namespace PainelAtalhos
             form.FormClosed += delegate { if (preview == form) preview = null; };
             form.Show(this);
         }
+        (Shortcut Entry, IntPtr Window)? pendingMacro;
+
         async void Execute(Shortcut entry)
         {
-            if (busy || closing || savingSettings || !settings.Active) return;
+            if (closing || savingSettings || !settings.Active) return;
             var active = Native.GetForegroundWindow();
             if (preview != null && active == preview.Handle) return;
+            if (busy)
+            {
+                pendingMacro = (entry, active);
+                return;
+            }
             busy = true;
             try
             {
@@ -738,7 +744,13 @@ namespace PainelAtalhos
                     if (active != Handle) Dialogs.Notice(this, "Erro na macro", error.Message);
                 }
             }
-            finally { busy = false; }
+            finally
+            {
+                busy = false;
+                var next = pendingMacro;
+                pendingMacro = null;
+                if (next is { } request && CanSend(request.Window)) Execute(request.Entry);
+            }
         }
         Native.DestinationWindow ResolveDestination(string title)
         {
@@ -748,7 +760,7 @@ namespace PainelAtalhos
                 foreach (var candidate in matches)
                     if (candidate.Handle == previous.Handle && candidate.ProcessId == previous.ProcessId)
                         return candidate;
-                throw new InvalidOperationException("O destino selecionado mudou. Use Testar posição para escolher a janela novamente.");
+                destinations.Remove(title);
             }
             if (matches.Count == 1)
             {
@@ -785,29 +797,70 @@ namespace PainelAtalhos
             string text = await MacroClipboard.ReadText();
             if (!CanSend(source) || MacroClipboard.GetClipboardSequenceNumber() != copied) return;
             if (text.Length == 0) throw new InvalidOperationException("A seleção copiada não contém texto.");
-            Native.Activate(destination.Handle);
-            until.Restart();
-            while (!Native.IsDestinationActive(destination))
-            {
-                if (!CanSend(source)) return;
-                if (until.ElapsedMilliseconds >= 400)
-                    throw new InvalidOperationException("Não foi possível ativar a janela de destino.");
-                await Task.Delay(20);
-            }
+            if (await WaitForDestination(entry, source, destination) is not { } point) return;
             if (!CanSend(destination.Handle)) return;
-            var point = DestinationPoint(entry, destination.Handle);
+            if (!await clipboard.WriteText(text))
+                throw new InvalidOperationException("A área de transferência mudou antes da colagem.");
+            EnsureDestination(entry, destination);
             if (!Native.IsDestinationPoint(destination, point))
-                throw new InvalidOperationException("O ponto configurado está coberto por outra janela.");
-            if (!await clipboard.WriteText(text) || !Native.IsDestinationActive(destination, entry.Title) ||
-                !Native.IsDestinationPoint(destination, point)) return;
+                throw new InvalidOperationException("A posição do clique ficou coberta. Confira em Testar posição.");
             Native.Click(point.X, point.Y);
-            if (!Native.IsDestinationActive(destination, entry.Title)) return;
-            clipboard.Paste();
+            // O clique precisa chegar ao campo antes de o destino processar o Ctrl+V.
+            await Task.Delay(60);
+            if (closing || !settings.Active) return;
+            EnsureDestination(entry, destination);
+            if (!clipboard.Paste())
+                throw new InvalidOperationException("A área de transferência mudou antes da colagem.");
             if (!entry.SendEnter) return;
             await Task.Delay(160);
             if (CanSend(destination.Handle) && Native.IsDestinationActive(destination, entry.Title) &&
                 clipboard.IsCurrent)
                 Native.Press(Keys.Enter);
+        }
+
+        async Task<Point?> WaitForDestination(Shortcut entry, IntPtr source, Native.DestinationWindow destination,
+            bool requireMacros = true)
+        {
+            bool restoring = Native.IsIconic(destination.Handle);
+            Native.Activate(destination.Handle);
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            Point? lastPoint = null;
+            long stableSince = 0;
+            bool retried = false;
+            while (elapsed.ElapsedMilliseconds < 3000)
+            {
+                if (closing || (requireMacros && !settings.Active)) return null;
+                var foreground = Native.GetForegroundWindow();
+                if (foreground != IntPtr.Zero && foreground != source && foreground != destination.Handle)
+                    throw new InvalidOperationException("O foco mudou antes da colagem.");
+
+                if (!retried && foreground == source && elapsed.ElapsedMilliseconds >= 250)
+                {
+                    retried = true;
+                    Native.Activate(destination.Handle);
+                }
+                if (!Native.IsIconic(destination.Handle) && Native.IsDestinationActive(destination, entry.Title))
+                {
+                    var point = DestinationPoint(entry, destination.Handle);
+                    if (!Native.IsDestinationPoint(destination, point)) lastPoint = null;
+                    else if (lastPoint != point)
+                    {
+                        lastPoint = point;
+                        stableSince = elapsed.ElapsedMilliseconds;
+                    }
+                    else if (elapsed.ElapsedMilliseconds - stableSince >= (restoring ? 120 : 25))
+                        return point;
+                }
+                else lastPoint = null;
+                await Task.Delay(25);
+            }
+            throw new InvalidOperationException("A janela de destino não ficou pronta. Confira o título e o ponto em Testar posição.");
+        }
+
+        static void EnsureDestination(Shortcut entry, Native.DestinationWindow destination)
+        {
+            if (Native.IsIconic(destination.Handle) || !Native.IsDestinationActive(destination, entry.Title))
+                throw new InvalidOperationException("A janela de destino perdeu o foco antes da colagem.");
         }
         bool CanSend(IntPtr targetWindow) { return !closing && settings.Active && Native.GetForegroundWindow() == targetWindow; }
         internal static Point DestinationPoint(Shortcut entry, IntPtr hwnd)

@@ -55,16 +55,17 @@ namespace PainelAtalhos
                 var data = new DataObject();
                 data.SetText(text, TextDataFormat.UnicodeText);
                 data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[4]));
-                Clipboard.SetDataObject(data, true, 0, 0);
+                Clipboard.SetDataObject(data, false, 0, 0);
                 TakeOwnershipOfCopy(GetClipboardSequenceNumber());
                 return true;
             });
 
-            internal void Paste()
+            internal bool Paste()
             {
-                if (!IsCurrent) return;
+                if (!IsCurrent) return false;
                 Native.Press(Keys.V, true);
                 pastedAt = Stopwatch.GetTimestamp();
+                return true;
             }
 
             public async ValueTask DisposeAsync()

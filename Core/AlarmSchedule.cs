@@ -57,6 +57,8 @@ namespace PainelAtalhos
         public static AlarmSchedule Parse(string text, DateTime now, bool? useSecondColumn = null)
         {
             var cells = ReadCells(text);
+            while (cells.Count > 16 && cells[^1].Empty)
+                cells.RemoveAt(cells.Count - 1);
             if (cells.Count > 16)
                 throw new FormatException("Há horários demais na colagem. Copie somente uma jornada.");
             if (cells.Count == 16 && cells.TrueForAll(cell => cell.HasTime))
@@ -274,6 +276,14 @@ namespace PainelAtalhos
         public static void Verify()
         {
             DateTime day = new DateTime(2026, 12, 5);
+            const string workspaceTable = """
+                | 12:00 | 12:06 | 13:35 | --:-- | 13:45 | --:-- | 14:30 | --:-- | 14:50 | --:-- | 17:00 | --:-- | 17:10 | --:-- | 18:20 | --:-- | --:-- |
+                | :---: | ----- | :---: | ----- | :---: | ----- | :---: | ----- | :---: | ----- | :---: | ----- | :---: | ----- | :---: | ----- | :---: |
+                """;
+            const string planned = "12:00 13:35 13:45 14:30 14:50 17:00 17:10 18:20";
+            if (Parse(workspaceTable, day).FormattedPunches() != planned ||
+                Parse(workspaceTable.ReplaceLineEndings(" "), day).FormattedPunches() != planned)
+                throw new InvalidOperationException("A tabela do Workspace não preservou os oito horários previstos.");
             var pasted = Parse("teste 00:30 01:00 01:10 02:00 02:20 03:00 03:10 06:00 § sadfasfsa", day);
             if (pasted.FormattedPunches() != "00:30 01:00 01:10 02:00 02:20 03:00 03:10 06:00")
                 throw new InvalidOperationException("O campo da escala deve exibir apenas os oito horários.");
