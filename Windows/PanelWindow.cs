@@ -136,6 +136,7 @@ namespace PainelAtalhos
                 switchTab(Section.Alarms);
                 Activate();
             };
+            alarms.AlarmNotification += (title, message) => tray.ShowBalloonTip(4000, title, message, ToolTipIcon.Info);
             Theme.Add(left, list, 10, 10, 230, 446);
             list.SelectedIndexChanged += delegate {
                 if (syncing || list.SelectedIndex == selected) return;
@@ -388,6 +389,25 @@ namespace PainelAtalhos
             if (message.Msg == 0x312 && hotkeys != null && !closing) hotkeys.Handle(message.WParam.ToInt32());
             base.WndProc(ref message);
         }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (hotkeys != null && !closing)
+            {
+                try { hotkeys.Apply(settings, null); }
+                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    Report("Não foi possível registrar os atalhos: " + error.Message, true);
+                }
+            }
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            hotkeys?.HandleDestroyed();
+            base.OnHandleDestroyed(e);
+        }
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             if (saveAttendant != null) saveAttendant();
@@ -625,14 +645,16 @@ namespace PainelAtalhos
                 else if (entry.IsDestination) await SendSelection(entry, active);
                 else
                 {
+                    await using var clipboard = await MacroClipboard.Capture();
                     var input = entry.UsesName ? await MacroClipboard.ReadText() : "";
                     if (entry.UsesName && input.Trim(' ', '\t', '\r', '\n').Length == 0)
                         throw new InvalidOperationException("Copie o nome do entregador antes de usar " + entry.Caption + ".");
                     if (!CanSend(active)) return;
                     await Native.WaitForModifiers();
                     if (!CanSend(active)) return;
-                    await MacroClipboard.WriteText(entry.Expand(input, alarms.AlarmNow.Hour, settings.Attendant, firstNameOnly));
-                    if (CanSend(active)) Native.Press(Keys.V, true);
+                    if (await clipboard.WriteText(entry.Expand(input, alarms.AlarmNow.Hour, settings.Attendant, firstNameOnly)) &&
+                        CanSend(active))
+                        clipboard.Paste();
                 }
             }
             catch (Exception error)
@@ -667,9 +689,13 @@ namespace PainelAtalhos
 
         async Task SendSelection(Shortcut entry, IntPtr source)
         {
+            if (Native.IsTerminal(source))
+                throw new InvalidOperationException("Copie manualmente o texto do terminal. A macro não envia Ctrl+C nessa janela.");
             var destination = ResolveDestination(entry.Title);
             await Native.WaitForModifiers();
             if (!CanSend(source)) return;
+            await using var clipboard = await MacroClipboard.Capture();
+            if (!CanSend(source) || !clipboard.IsCurrent) return;
             uint beforeCopy = MacroClipboard.GetClipboardSequenceNumber();
             Native.Press(Keys.C, true);
             var until = System.Diagnostics.Stopwatch.StartNew();
@@ -682,6 +708,7 @@ namespace PainelAtalhos
             if (MacroClipboard.GetClipboardSequenceNumber() == beforeCopy)
                 throw new InvalidOperationException("Não foi possível copiar o texto selecionado.");
             uint copied = MacroClipboard.GetClipboardSequenceNumber();
+            clipboard.TakeOwnershipOfCopy(copied);
             string text = await MacroClipboard.ReadText();
             if (!CanSend(source) || MacroClipboard.GetClipboardSequenceNumber() != copied) return;
             if (text.Length == 0) throw new InvalidOperationException("A seleção copiada não contém texto.");
@@ -698,14 +725,15 @@ namespace PainelAtalhos
             var point = DestinationPoint(entry, destination.Handle);
             if (!Native.IsDestinationPoint(destination, point))
                 throw new InvalidOperationException("O ponto configurado está coberto por outra janela.");
+            if (!await clipboard.WriteText(text) || !Native.IsDestinationActive(destination, entry.Title) ||
+                !Native.IsDestinationPoint(destination, point)) return;
             Native.Click(point.X, point.Y);
-            if (!Native.IsDestinationActive(destination, entry.Title) ||
-                MacroClipboard.GetClipboardSequenceNumber() != copied) return;
-            Native.Press(Keys.V, true);
+            if (!Native.IsDestinationActive(destination, entry.Title)) return;
+            clipboard.Paste();
             if (!entry.SendEnter) return;
             await Task.Delay(160);
             if (CanSend(destination.Handle) && Native.IsDestinationActive(destination, entry.Title) &&
-                MacroClipboard.GetClipboardSequenceNumber() == copied)
+                clipboard.IsCurrent)
                 Native.Press(Keys.Enter);
         }
         bool CanSend(IntPtr targetWindow) { return !closing && settings.Active && Native.GetForegroundWindow() == targetWindow; }

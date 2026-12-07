@@ -10,12 +10,20 @@ namespace PainelAtalhos
         public static readonly Color Canvas = Color.FromArgb(15, 17, 23), Sidebar = Color.FromArgb(10, 12, 17),
             Card = Color.FromArgb(23, 26, 35), Field = Color.FromArgb(16, 19, 26),
             Border = Color.FromArgb(39, 44, 57), Text = Color.FromArgb(237, 239, 245),
-            Muted = Color.FromArgb(169, 181, 199), Mint = Color.FromArgb(114, 234, 193), Ink = Color.FromArgb(16, 38, 30),
+            Muted = Color.FromArgb(169, 181, 199), Ink = Color.FromArgb(16, 38, 30),
             Selected = Color.FromArgb(39, 34, 70), Badge = Color.FromArgb(34, 39, 54),
             Accent = Color.FromArgb(145, 132, 255), Error = Color.FromArgb(255, 173, 181);
 
-        public static Font Font(float size, bool bold = false) { return new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular); }
-        public static Font EmojiFont(float size, bool bold = false) { return new Font("Segoe UI Emoji", size, bold ? FontStyle.Bold : FontStyle.Regular); }
+        static readonly Dictionary<(string Family, float Size, bool Bold), Font> Fonts = new();
+        static Font CachedFont(string family, float size, bool bold)
+        {
+            var key = (family, size, bold);
+            if (!Fonts.TryGetValue(key, out var font))
+                Fonts[key] = font = new Font(family, size, bold ? FontStyle.Bold : FontStyle.Regular);
+            return font;
+        }
+        public static Font Font(float size, bool bold = false) => CachedFont("Segoe UI", size, bold);
+        public static Font EmojiFont(float size, bool bold = false) => CachedFont("Segoe UI Emoji", size, bold);
         public static TextBox MessageEditor(bool readOnly) => new() {
             Multiline = true, ReadOnly = readOnly, AcceptsReturn = !readOnly, WordWrap = true,
             Font = EmojiFont(9.75f), BackColor = Field, ForeColor = Text,
@@ -183,14 +191,13 @@ namespace PainelAtalhos
             int textWidth = Math.Max(1, row.Right - textLeft - 7);
             int half = row.Height / 2;
             flags |= TextFormatFlags.EndEllipsis;
-            using (var titleFont = Theme.Font(9, true))
-                TextRenderer.DrawText(e.Graphics, item.Name, titleFont, new Rectangle(textLeft, row.Y + 2, textWidth, half),
-                    Theme.Text, flags);
+            TextRenderer.DrawText(e.Graphics, item.Name, Theme.Font(9, true),
+                new Rectangle(textLeft, row.Y + 2, textWidth, half), Theme.Text, flags);
             string summary = item.IsDestination ? "Seleção → " + item.Title :
                 (item.Body ?? "").Replace("\r", "").Replace('\n', ' ');
-            using (var summaryFont = Theme.ContainsEmoji(summary) ? Theme.EmojiFont(8) : Theme.Font(8))
-                TextRenderer.DrawText(e.Graphics, summary, summaryFont, new Rectangle(textLeft, row.Y + half, textWidth, half - 2),
-                    Theme.Muted, flags);
+            var summaryFont = Theme.ContainsEmoji(summary) ? Theme.EmojiFont(8) : Theme.Font(8);
+            TextRenderer.DrawText(e.Graphics, summary, summaryFont,
+                new Rectangle(textLeft, row.Y + half, textWidth, half - 2), Theme.Muted, flags);
         }
     }
 }

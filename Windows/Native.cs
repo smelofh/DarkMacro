@@ -21,9 +21,6 @@ namespace PainelAtalhos
         struct Mouse { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
         [StructLayout(LayoutKind.Sequential)]
         struct Keyboard { public ushort Key, Scan; public uint Flags, Time; public IntPtr Extra; }
-        [StructLayout(LayoutKind.Sequential)]
-        public struct KeyEvent { public uint Key, Scan, Flags, Time; public IntPtr Extra; }
-
         public delegate IntPtr KeyboardProc(int code, IntPtr message, IntPtr data);
         delegate bool EnumProc(IntPtr window, IntPtr arg);
 
@@ -47,7 +44,17 @@ namespace PainelAtalhos
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point point);
         [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
-        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+        [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FlashInfo info);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct FlashInfo { public uint Size; public IntPtr Window; public uint Flags, Count, Timeout; }
+
+        internal static void Flash(IntPtr window)
+        {
+            var info = new FlashInfo { Size = (uint)Marshal.SizeOf<FlashInfo>(), Window = window, Flags = 3, Count = 3 };
+            FlashWindowEx(ref info);
+        }
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
@@ -114,6 +121,21 @@ namespace PainelAtalhos
             return GetAncestor(WindowFromPoint(point), 2) == destination.Handle;
         }
 
+        internal static bool IsTerminal(IntPtr window)
+        {
+            var name = new StringBuilder(256);
+            GetClassName(window, name, name.Capacity);
+            if (name.ToString() is "ConsoleWindowClass" or "CASCADIA_HOSTING_WINDOW_CLASS" or "VirtualConsoleClass") return true;
+            if (GetWindowThreadProcessId(window, out uint id) == 0) return true;
+            try
+            {
+                using var process = Process.GetProcessById((int)id);
+                return process.ProcessName.ToLowerInvariant() is "windowsterminal" or "openconsole" or "conhost" or
+                    "cmd" or "pwsh" or "powershell" or "mintty" or "wezterm-gui" or "alacritty" or "conemu64";
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception) { return true; }
+        }
+
         public static void Activate(IntPtr window)
         {
             if (IsIconic(window)) ShowWindow(window, 9);
@@ -175,10 +197,31 @@ namespace PainelAtalhos
 
         public static void Click(int x, int y)
         {
-            if (!SetCursorPos(x, y)) throw Error();
-            Send(new[] { new Input { Data = new InputData { Mouse = new Mouse { Flags = 2 } } },
-                new Input { Data = new InputData { Mouse = new Mouse { Flags = 4 } } } });
+            var previous = Cursor.Position;
+            var desktop = SystemInformation.VirtualScreen;
+            try
+            {
+                Send(new[] { MouseMove(x, y, desktop),
+                    new Input { Data = new InputData { Mouse = new Mouse { Flags = 2 } } },
+                    new Input { Data = new InputData { Mouse = new Mouse { Flags = 4 } } },
+                    MouseMove(previous.X, previous.Y, desktop) });
+            }
+            catch
+            {
+                SetCursorPos(previous.X, previous.Y);
+                throw;
+            }
         }
+
+        static Input MouseMove(int x, int y, System.Drawing.Rectangle desktop) => new() {
+            Data = new InputData { Mouse = new Mouse {
+                X = NormalizeMouseAxis(x, desktop.Left, desktop.Width), Y = NormalizeMouseAxis(y, desktop.Top, desktop.Height),
+                Flags = 0xC001
+            } }
+        };
+
+        internal static int NormalizeMouseAxis(int point, int origin, int length) =>
+            (int)Math.Clamp(((point - (long)origin) * 65536 + 32768) / length, 0, 65535);
 
         static void Send(Input[] inputs)
         {
@@ -321,6 +364,12 @@ namespace PainelAtalhos
         {
             foreach (var record in registered.Values)
                 if (record.Id != 0) Native.UnregisterHotKey(window.Handle, record.Id);
+            registered.Clear();
+            RemoveHook();
+        }
+
+        internal void HandleDestroyed()
+        {
             registered.Clear();
             RemoveHook();
         }

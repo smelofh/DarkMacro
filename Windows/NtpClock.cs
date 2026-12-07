@@ -18,7 +18,14 @@ namespace PainelAtalhos
         }
 
         public DateTime UtcTime { get { return utc.Add(elapsed.Elapsed); } }
-        static readonly TimeZoneInfo Brasilia = TimeZoneInfo.FindSystemTimeZoneById("E. South America Standard Time");
+        const string WindowsZoneId = "E. South America Standard Time";
+        static readonly bool HasWindowsZone = TimeZoneInfo.TryFindSystemTimeZoneById(WindowsZoneId, out _);
+        static readonly TimeZoneInfo Brasilia =
+            TimeZoneInfo.TryFindSystemTimeZoneById(WindowsZoneId, out var windows) ? windows :
+            TimeZoneInfo.TryFindSystemTimeZoneById("America/Sao_Paulo", out var iana) ? iana :
+            TimeZoneInfo.CreateCustomTimeZone("Brasília", TimeSpan.FromHours(-3), "Brasília", "Brasília");
+
+        internal static bool WillChangeWindowsZone => HasWindowsZone && TimeZoneInfo.Local.Id != WindowsZoneId;
 
         public static DateTime BrasiliaTime(DateTime utcTime)
         {
@@ -44,7 +51,7 @@ namespace PainelAtalhos
             var windowsTime = new DateTime(local.Year, local.Month, local.Day, local.Hour, local.Minute,
                 local.Second, local.Milliseconds);
             return Math.Abs((utcReference - DateTime.UtcNow).TotalSeconds) >= 2 ||
-                Math.Abs((BrasiliaTime(utcReference) - windowsTime).TotalSeconds) >= 2;
+                (HasWindowsZone && Math.Abs((BrasiliaTime(utcReference) - windowsTime).TotalSeconds) >= 2);
         }
 
         public static int SyncWindows()
@@ -58,6 +65,7 @@ namespace PainelAtalhos
                 Second = (ushort)now.Second, Milliseconds = (ushort)now.Millisecond
             };
             if (!SetSystemTime(ref time)) return 1;
+            if (!WillChangeWindowsZone) return 0;
             using (var zone = Process.Start(new ProcessStartInfo(
                 System.IO.Path.Combine(Environment.SystemDirectory, "tzutil.exe"),
                 "/s \"E. South America Standard Time\"") { UseShellExecute = false, CreateNoWindow = true }))

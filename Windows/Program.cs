@@ -26,6 +26,12 @@ namespace PainelAtalhos
                 if (!created) return 0;
                 try
                 {
+                    Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                    Application.ThreadException += (_, error) => ReportError(error.Exception);
+                    AppDomain.CurrentDomain.UnhandledException += (_, error) =>
+                    {
+                        if (error.ExceptionObject is Exception exception) ReportError(exception);
+                    };
                     ApplicationConfiguration.Initialize();
                     Environment.CurrentDirectory = folder;
                     var localFolder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -38,10 +44,23 @@ namespace PainelAtalhos
                 }
                 catch (Exception error)
                 {
-                    Dialogs.Notice(null, "Não foi possível abrir o DarkMacro", error.Message);
+                    ReportError(error);
                     return 1;
                 }
             }
+        }
+
+        static void ReportError(Exception error)
+        {
+            try
+            {
+                var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DarkMacro");
+                Directory.CreateDirectory(folder);
+                File.AppendAllText(Path.Combine(folder, "erros.log"), $"{DateTimeOffset.Now:O} {error}{Environment.NewLine}");
+            }
+            catch (Exception logError) when (logError is IOException or UnauthorizedAccessException) { }
+            MessageBox.Show("O DarkMacro encontrou um erro. Consulte erros.log na pasta DarkMacro do LocalAppData.",
+                "DarkMacro", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         static int Verify(string report)
@@ -63,6 +82,9 @@ namespace PainelAtalhos
                     Updates.NewerVersion("{\"tag_name\":\"v2.1.6\"}", installed) != new Version(2, 1, 6, 0))
                     throw new InvalidOperationException("Falha ao comparar versões do GitHub.");
                 AlarmSchedule.Verify();
+                if (Native.NormalizeMouseAxis(-1920, -1920, 4480) != 7 ||
+                    Native.NormalizeMouseAxis(2559, -1920, 4480) != 65528)
+                    throw new InvalidOperationException("Mapeamento incorreto da área de trabalho virtual.");
                 Directory.CreateDirectory(folder);
                 var nameTest = new Shortcut { Body = "{nome}" };
                 if (nameTest.Expand("JOÃO DA SILVA", 9) != "João da Silva")

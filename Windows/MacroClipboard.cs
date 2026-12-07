@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -15,12 +17,71 @@ namespace PainelAtalhos
             return Retry(Clipboard.GetText);
         }
 
-        internal static Task WriteText(string text)
+        internal static async Task<Snapshot> Capture()
         {
-            return Retry(() => {
-                Clipboard.SetDataObject(text, true, 0, 0);
+            return await Retry(() => {
+                uint initial = GetClipboardSequenceNumber();
+                var source = Clipboard.GetDataObject();
+                var saved = new DataObject();
+                bool hasData = false;
+                foreach (var format in source?.GetFormats(false) ?? [])
+                {
+                    var data = source!.GetData(format, false);
+                    if (data == null) continue;
+                    saved.SetData(format, false, data);
+                    hasData = true;
+                }
+                if (initial != GetClipboardSequenceNumber())
+                    throw new ExternalException("A área de transferência mudou durante a leitura.");
+                return new Snapshot(hasData ? saved : null, initial);
+            });
+        }
+
+        internal sealed class Snapshot(DataObject? saved, uint initialSequence) : IAsyncDisposable
+        {
+            uint sequence = initialSequence;
+            bool changed;
+            long pastedAt;
+            internal bool IsCurrent => sequence == GetClipboardSequenceNumber();
+
+            internal void TakeOwnershipOfCopy(uint copySequence)
+            {
+                sequence = copySequence;
+                changed = true;
+            }
+
+            internal Task<bool> WriteText(string text) => Retry(() => {
+                if (!IsCurrent) return false;
+                var data = new DataObject();
+                data.SetText(text, TextDataFormat.UnicodeText);
+                data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[4]));
+                Clipboard.SetDataObject(data, true, 0, 0);
+                TakeOwnershipOfCopy(GetClipboardSequenceNumber());
                 return true;
             });
+
+            internal void Paste()
+            {
+                if (!IsCurrent) return;
+                Native.Press(Keys.V, true);
+                pastedAt = Stopwatch.GetTimestamp();
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                if (!changed || !IsCurrent) return;
+                if (pastedAt != 0)
+                {
+                    var remaining = TimeSpan.FromMilliseconds(200) - Stopwatch.GetElapsedTime(pastedAt);
+                    if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
+                }
+                await Retry(() => {
+                    if (!IsCurrent) return false;
+                    if (saved == null) Clipboard.Clear();
+                    else Clipboard.SetDataObject(saved, true, 0, 0);
+                    return true;
+                });
+            }
         }
 
         static async Task<T> Retry<T>(Func<T> operation)

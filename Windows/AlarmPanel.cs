@@ -37,6 +37,7 @@ namespace PainelAtalhos
         float ringProgress;
         string lastCountdown;
         public event Action AlarmRaised;
+        public event Action<string, string> AlarmNotification;
         public event Action<string> CountdownChanged;
         public bool RequiresSync { get; private set; }
         const string Guide = "Cole os horários da folha de ponto para ativar os alarmes.";
@@ -118,7 +119,10 @@ namespace PainelAtalhos
             currentTime.BackColor = currentDate.BackColor = Theme.Card;
 
             alarmTimer.Tick += delegate { CheckAlarms(); };
-            timer.Tick += delegate { Tick(); };
+            timer.Tick += delegate {
+                Tick();
+                timer.Interval = Math.Max(15, 1000 - AlarmNow.Millisecond);
+            };
             timer.Start();
             SystemEvents.PowerModeChanged += ResumeClock;
             SystemEvents.TimeChanged += TimeChanged;
@@ -329,6 +333,9 @@ namespace PainelAtalhos
 
         public async void SyncWindows(Button syncWindows)
         {
+            if (NtpClock.WillChangeWindowsZone && !Dialogs.Notice(FindForm(), "Alterar o fuso do Windows",
+                "A sincronização também ajustará o fuso do Windows para o horário de Brasília.", "Sincronizar"))
+                return;
             syncWindows.Enabled = false;
             try
             {
@@ -378,7 +385,7 @@ namespace PainelAtalhos
             window.AcceptButton = Theme.Button(window, alarm.Reminder ? "Okay" : "Dei standby",
                 200, 98, 140, 34, window.Close, true);
             window.FormClosed += delegate {
-                player.Stop();
+                if (sound != null) player.Stop();
                 alert = null;
                 input.ReadOnly = false;
                 clear.Enabled = true;
@@ -386,7 +393,9 @@ namespace PainelAtalhos
             DarkChrome.Attach(window, close: false);
             window.Show(FindForm());
             window.Activate();
-            player.PlayLooping();
+            Native.Flash(FindForm()?.Handle ?? window.Handle);
+            AlarmNotification?.Invoke(action, "Batida às " + schedule.Punches[index].ToString("HH:mm"));
+            if (sound != null) player.PlayLooping();
         }
 
         protected override void Dispose(bool disposing)
@@ -398,7 +407,7 @@ namespace PainelAtalhos
                 alarmTimer.Dispose();
                 if (alert != null) alert.Close();
                 player.Dispose();
-                sound.Dispose();
+                sound?.Dispose();
             }
             base.Dispose(disposing);
         }
