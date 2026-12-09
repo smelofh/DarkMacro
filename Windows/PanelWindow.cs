@@ -276,9 +276,15 @@ namespace PainelAtalhos
                 var window = clicked == null ? Form.ActiveForm : clicked.FindForm();
                 if (window == this || (window != null && window.Owner == this))
                 {
-                    var field = window.ActiveControl as ColorMessageEditor;
-                    if (field != null && field.Parent is EditFrame && clicked != field)
+                    alarms.CancelShiftEditOutside(clicked);
+                    Control? active = window.ActiveControl;
+                    while (active is ContainerControl container && container.ActiveControl != null)
+                        active = container.ActiveControl;
+                    if (active is ColorMessageEditor field && clicked != field && !field.Contains(clicked))
+                    {
+                        field.SetEmptySelection(field.CurrentPosition);
                         window.ActiveControl = null;
+                    }
                 }
             }
             return false;

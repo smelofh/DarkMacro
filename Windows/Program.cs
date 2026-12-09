@@ -71,6 +71,7 @@ namespace PainelAtalhos
                 }
                 catch (Exception rotateError) when (rotateError is IOException or UnauthorizedAccessException) { }
                 File.AppendAllText(path, $"{DateTimeOffset.Now:O} {error}{Environment.NewLine}");
+                Diagnostics.Record(error);
             }
             catch (Exception logError) when (logError is IOException or UnauthorizedAccessException) { }
             MessageBox.Show("O DarkMacro encontrou um erro. Consulte erros.log na pasta DarkMacro do LocalAppData.",

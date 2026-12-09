@@ -15,6 +15,22 @@ namespace PainelAtalhos
             Accent = Color.FromArgb(145, 132, 255), Error = Color.FromArgb(255, 173, 181);
         public static readonly Color TextSelection = Color.FromArgb(52, 56, 111);
 
+        public static class Radius
+        {
+            public const int Control = 8;
+            public const int Card = 12;
+            public const int Pill = 999;
+        }
+
+        public static class Space
+        {
+            public const int XS = 4;
+            public const int S = 8;
+            public const int M = 12;
+            public const int L = 16;
+            public const int XL = 24;
+        }
+
         static readonly Dictionary<(string Family, float Size, bool Bold), Font> Fonts = new();
         static Font CachedFont(string family, float size, bool bold)
         {
@@ -136,9 +152,44 @@ namespace PainelAtalhos
         }
     }
 
-    internal sealed class BufferedPanel : Panel
+    internal sealed class RingFace : Panel
     {
-        public BufferedPanel() { DoubleBuffered = true; ResizeRedraw = true; }
+        static readonly Pen TrackPen = new Pen(Theme.Badge, 8);
+        static readonly Pen ProgressPen = new Pen(Theme.Accent, 8)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round
+        };
+        float progress;
+
+        public RingFace()
+        {
+            BackColor = Theme.Card;
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+        }
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public float Progress
+        {
+            get => progress;
+            set
+            {
+                float next = Math.Clamp(value, 0f, 1f);
+                if (next == progress) return;
+                progress = next;
+                Invalidate(ClientRectangle, false);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var track = Rectangle.Inflate(ClientRectangle, -10, -10);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.DrawEllipse(TrackPen, track);
+            if (progress > 0f)
+                e.Graphics.DrawArc(ProgressPen, track, -90, progress * 360);
+        }
     }
 
     internal class Card : Panel

@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Media;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
@@ -15,49 +14,64 @@ namespace PainelAtalhos
     {
         readonly Label feedback;
         readonly Label[] punches = new Label[8];
-        readonly Label[] milestones = new Label[8];
-        readonly Label clock, caption;
-        readonly Label currentTime, currentDate, clockWarning;
+        readonly Label shiftSummary;
+        readonly Button changeShift;
+        readonly Control inputRow;
+        readonly Label clockWarning;
+        readonly Label clock, caption, nextPunch, currentTime, currentDate, clockSource;
         readonly Button clear, firstColumn, secondColumn;
+        readonly Card timeline;
+        readonly RingFace ring;
+        AlarmSound? alarmSound;
+        bool shuttingDown;
+        Form? hostForm;
         NtpClock? networkClock;
         bool syncingClock, syncAgain;
         readonly System.Diagnostics.Stopwatch syncTimer = System.Diagnostics.Stopwatch.StartNew();
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
         internal DateTime AlarmNow { get { return NtpClock.BrasiliaTime(UtcReference); } }
-        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1 };
         readonly System.Windows.Forms.Timer alarmTimer = new System.Windows.Forms.Timer { Interval = 250 };
+        readonly System.Windows.Forms.Timer ringTimer = new System.Windows.Forms.Timer { Interval = 33 };
         AlarmSchedule? schedule;
+        readonly string[] punchLabels = new string[8];
+        readonly int[] milestoneStates = new int[8];
+        int punchMask = -1;
         Form? alert;
         readonly Queue<AlarmSchedule.AlarmEvent> pending = new Queue<AlarmSchedule.AlarmEvent>();
-        readonly Stream? sound = typeof(AlarmPanel).Assembly.GetManifestResourceStream("AlarmClock.wav");
-        readonly SoundPlayer player;
         readonly ColorMessageEditor input;
-        float ringProgress;
         string? lastCountdown;
+        string? lastTimeText, lastDateText, lastClockText, lastCaptionText, lastNextPunchText;
         int lastClockHour = -1;
         public event Action? AlarmRaised;
         public event Action<string, string>? AlarmNotification;
         public event Action<string>? CountdownChanged;
         public event Action? ClockHourChanged;
         public bool RequiresSync { get; private set; }
+        const string ActiveScheduleMessage = "Alarmes ativos nesta sessão, inclusive na bandeja.";
         const string Guide = "Cole os horários da folha de ponto para ativar os alarmes.";
+        const int AlarmAlertInterval = 250, AlarmMinInterval = 50, AlarmMaxInterval = 30000;
+        static readonly string[] PunchNames = { "Entrada", "Início da Pausa 1", "Retorno da Pausa 1", "Início do Lanche",
+            "Retorno do Lanche", "Início da Pausa 2", "Retorno da Pausa 2", "Saída final" };
 
         public AlarmPanel()
         {
-            player = new SoundPlayer(sound);
+            Array.Fill(milestoneStates, -1);
+            Array.Fill(punchLabels, "—");
             DoubleBuffered = true;
             BackColor = Theme.Canvas;
             var form = Theme.Add(this, new Card(), 0, 0, 752, 118);
             feedback = Theme.Label(form, Guide, 20, 9, 475, 29, Theme.Muted);
-            var inputRow = Theme.Add(form, new TableLayoutPanel {
-                ColumnCount = 2, RowCount = 1, BackColor = Theme.Card
-            }, 20, 47, 712, 40);
-            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 95));
-            var pasteInput = Theme.Edit(inputRow, "Horários do Workspace", 0, 0, 611, 40);
-            pasteInput.Parent!.Margin = new Padding(0, 0, 6, 0);
-            pasteInput.Parent.Dock = DockStyle.Fill;
+            var pasteInput = Theme.Edit(form, "Horários do Workspace", 20, 47, 611, 40);
+            inputRow = pasteInput.Parent!;
+            shiftSummary = Theme.Label(form, "", 20, 47, 466, 40, Theme.Text, 12, true);
+            changeShift = Theme.Button(form, "Trocar escala", 503, 49, 128, 36, () => {
+                SetEntryMode(true);
+                pasteInput.Focus();
+                pasteInput.SelectAll();
+            });
+            shiftSummary.Visible = changeShift.Visible = false;
             input = pasteInput;
             pasteInput.TextPasted += () => LoadSchedule();
             input.KeyDown += (_, e) => {
@@ -69,64 +83,45 @@ namespace PainelAtalhos
             secondColumn = Theme.Button(form, "2ª coluna", 632, 9, 100, 30, () => LoadSchedule(true));
             firstColumn.Visible = secondColumn.Visible = false;
             input.TextChanged += (_, _) => firstColumn.Visible = secondColumn.Visible = false;
-            clear = Theme.Button(inputRow, "Limpar", 0, 0, 83, 36, () => {
+            clear = Theme.Button(form, "Limpar", 649, 49, 83, 36, () => {
                 ShowScheduleText("");
-                schedule = null;
                 pending.Clear();
                 alarmTimer.Stop();
+                ringTimer.Stop();
+                SetSchedule(null);
                 SetFeedback(Guide, false, Theme.Muted);
                 Tick();
             });
-            clear.Margin = new Padding(12, 2, 0, 2);
-            clear.Dock = DockStyle.Fill;
+
             var countdown = Theme.Add(this, new Card(), 0, 134, 368, 380);
-            currentTime = Theme.Label(countdown, "", 19, 281, 330, 37, Theme.Text, 17, true);
-            currentDate = Theme.Label(countdown, "", 19, 316, 330, 22, Theme.Muted, 8.5f);
-            currentTime.TextAlign = currentDate.TextAlign = ContentAlignment.MiddleCenter;
+            currentTime = Theme.Label(countdown, "", 19, 248, 330, 37, Theme.Text, 17, true);
+            currentDate = Theme.Label(countdown, "", 19, 287, 330, 29, Theme.Accent, 13, true);
+            clockSource = Theme.Label(countdown, "", 19, 317, 330, 21, Theme.Muted, 8.5f);
+            nextPunch = Theme.Label(countdown, "", 19, 342, 330, 28, Theme.Muted, 9);
+            nextPunch.AutoEllipsis = true;
+            currentTime.TextAlign = currentDate.TextAlign = clockSource.TextAlign = nextPunch.TextAlign = ContentAlignment.MiddleCenter;
             clockWarning = Theme.Label(form, "Hora dessincronizada. Sincronize para receber os alarmes.",
                 20, 9, 552, 29, Theme.Error);
             clockWarning.Visible = false;
-            string[] names = { "Entrada", "Início da Pausa 1", "Retorno da Pausa 1", "Início do Lanche",
-                "Retorno do Lanche", "Início da Pausa 2", "Retorno da Pausa 2", "Saída final" };
-            var timeline = Theme.Add(this, new Card(), 384, 134, 368, 380);
-            timeline.Paint += delegate(object? sender, PaintEventArgs e) {
-                var first = milestones[0].Bounds;
-                var last = milestones[7].Bounds;
-                using (var pen = new Pen(Theme.Border, 2))
-                    e.Graphics.DrawLine(pen, first.Left + first.Width / 2, first.Top + first.Height / 2,
-                        last.Left + last.Width / 2, last.Top + last.Height / 2);
-            };
-            for (int i = 0; i < names.Length; i++)
+            timeline = Theme.Add(this, new Card(), 384, 134, 368, 380);
+            timeline.Paint += TimelinePaint;
+            for (int i = 0; i < PunchNames.Length; i++)
             {
                 int y = 15 + i * 44;
-                milestones[i] = Theme.Label(timeline, "●", 18, y, 20, 44, Theme.Border, 8);
-                milestones[i].TextAlign = ContentAlignment.MiddleCenter;
-                Theme.Label(timeline, names[i], 49, y, 234, 44);
+                Theme.Label(timeline, PunchNames[i], 49, y, 234, 44);
                 punches[i] = Theme.Label(timeline, "—", 280, y, 67, 44, size: 11, bold: true);
                 punches[i].TextAlign = ContentAlignment.MiddleRight;
             }
 
-            var ring = Theme.Add(countdown, new BufferedPanel { BackColor = Theme.Card }, 66, 14, 236, 236);
-            ring.Paint += delegate(object? sender, PaintEventArgs e) {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                var track = Rectangle.Inflate(ring.ClientRectangle, -10, -10);
-                using (var pen = new Pen(Theme.Badge, 8)) e.Graphics.DrawEllipse(pen, track);
-                if (ringProgress > 0)
-                {
-                    using (var pen = new Pen(Theme.Accent, 8))
-                    {
-                        pen.StartCap = pen.EndCap = LineCap.Round;
-                        e.Graphics.DrawArc(pen, track, -90, ringProgress * 360);
-                    }
-                }
-            };
+            ring = Theme.Add(countdown, new RingFace(), 66, 14, 236, 236);
             clock = Theme.Label(ring, "--:--:--", 32, 88, 172, 46, size: 24, bold: true);
             caption = Theme.Label(ring, "Próxima pausa", 30, 135, 176, 26, Theme.Muted);
             clock.TextAlign = caption.TextAlign = ContentAlignment.MiddleCenter;
             clock.BackColor = caption.BackColor = Theme.Card;
-            currentTime.BackColor = currentDate.BackColor = Theme.Card;
+            currentTime.BackColor = currentDate.BackColor = nextPunch.BackColor = Theme.Card;
 
             alarmTimer.Tick += delegate { CheckAlarms(); };
+            ringTimer.Tick += delegate { SmoothRingTick(); };
             timer.Tick += delegate {
                 Tick();
                 timer.Interval = Math.Max(15, 1000 - AlarmNow.Millisecond);
@@ -136,13 +131,49 @@ namespace PainelAtalhos
             SystemEvents.TimeChanged += TimeChanged;
         }
 
+        internal void CancelShiftEditOutside(Control? clicked)
+        {
+            if (schedule == null || !inputRow.Visible || clicked == inputRow || inputRow.Contains(clicked) ||
+                clicked == firstColumn || clicked == secondColumn || clicked == clear ||
+                clicked == input.ContextMenuStrip && clicked != null) return;
+
+            ShowScheduleText(schedule.FormattedPunches());
+            firstColumn.Visible = secondColumn.Visible = false;
+            SetEntryMode(false);
+            SetFeedback(ActiveScheduleMessage, false, Theme.Accent);
+        }
+
+        void SetEntryMode(bool editing)
+        {
+            inputRow.Visible = editing;
+            shiftSummary.Visible = changeShift.Visible = !editing;
+        }
+
+        void SetSchedule(AlarmSchedule? next)
+        {
+            schedule = next;
+            shiftSummary.Text = next == null ? "" : $"Jornada das {next.Punches[0]:HH:mm} às {next.Punches[^1]:HH:mm}";
+            SetEntryMode(next == null);
+            if (next == null) Array.Fill(punchLabels, "—");
+            else for (int i = 0; i < punchLabels.Length; i++)
+                punchLabels[i] = next.Punches[i].ToString("HH:mm", CultureInfo.InvariantCulture);
+            for (int i = 0; i < punches.Length; i++) punches[i].Text = punchLabels[i];
+            punchMask = -1;
+            Array.Fill(milestoneStates, -1);
+            ring.Progress = 0f;
+            ringTimer.Stop();
+            lastClockText = lastCaptionText = lastNextPunchText = lastCountdown = null;
+            timeline.Invalidate();
+        }
+
         void ActivateSchedule(AlarmSchedule next)
         {
             ShowScheduleText(next.FormattedPunches());
             pending.Clear();
-            schedule = next;
-            SetFeedback("Alarmes ativos nesta sessão, inclusive na bandeja.", false, Theme.Accent);
-            alarmTimer.Start();
+            alarmTimer.Stop();
+            ringTimer.Stop();
+            SetSchedule(next);
+            SetFeedback(ActiveScheduleMessage, false, Theme.Accent);
             Tick();
             CheckAlarms();
         }
@@ -185,11 +216,20 @@ namespace PainelAtalhos
 
         void CheckAlarms()
         {
+            if (IsDisposed || shuttingDown) return;
             var current = schedule;
-            if (current == null || RequiresSync) return;
             var now = AlarmNow;
+            if (current == null || RequiresSync)
+            {
+                ScheduleAlarmTimer(now);
+                return;
+            }
             foreach (var alarm in current.TakeDue(now, reportExpired: true)) pending.Enqueue(alarm);
-            if (alert != null) return;
+            if (alert != null)
+            {
+                ScheduleAlarmTimer(now);
+                return;
+            }
             int missed = 0;
             while (pending.TryDequeue(out var alarm))
             {
@@ -199,7 +239,56 @@ namespace PainelAtalhos
             if (missed > 0)
                 SetFeedback(missed == 1 ? "Um aviso venceu enquanto o app estava indisponível." :
                     missed + " avisos venceram enquanto o app estava indisponível.", true);
-            if (current.NextEvent() == null && pending.Count == 0) alarmTimer.Stop();
+            ScheduleAlarmTimer(now);
+        }
+
+        void ScheduleAlarmTimer(DateTime now)
+        {
+            if (IsDisposed) return;
+            if (schedule == null || RequiresSync)
+            {
+                StopAlarmTimer();
+                return;
+            }
+            if (alert != null)
+            {
+                SetAlarmInterval(AlarmAlertInterval);
+                return;
+            }
+            if (pending.Count > 0)
+            {
+                SetAlarmInterval(AlarmMinInterval);
+                return;
+            }
+            var next = schedule.NextEvent();
+            if (!next.HasValue)
+            {
+                StopAlarmTimer();
+                return;
+            }
+            SetAlarmInterval((int)Math.Ceiling((next.Value.Time - now).TotalMilliseconds));
+        }
+
+        void SetAlarmInterval(int interval)
+        {
+            alarmTimer.Interval = Math.Max(AlarmMinInterval, Math.Min(AlarmMaxInterval, interval));
+            if (!alarmTimer.Enabled) alarmTimer.Start();
+        }
+
+        void StopAlarmTimer()
+        {
+            if (alarmTimer.Enabled) alarmTimer.Stop();
+        }
+
+        Form? HostForm()
+        {
+            if (hostForm == null || hostForm.IsDisposed) hostForm = FindForm();
+            return hostForm;
+        }
+
+        bool ShouldRender()
+        {
+            return Visible && HostForm()?.WindowState != FormWindowState.Minimized;
         }
 
         void Tick()
@@ -213,56 +302,147 @@ namespace PainelAtalhos
                 ClockHourChanged?.Invoke();
             }
             RequiresSync = outOfSync;
-            if (!outOfSync && schedule != null && !alarmTimer.Enabled && schedule.NextEvent() != null)
-                alarmTimer.Start();
-            bool render = Visible && FindForm()?.WindowState != FormWindowState.Minimized;
+            bool render = ShouldRender();
+            var next = schedule?.NextEvent();
+            if (outOfSync) StopAlarmTimer();
+            else if (!alarmTimer.Enabled) ScheduleAlarmTimer(now);
             if (render)
             {
-                bool highlightNext = true;
+                UpdateTimeline(now);
+                UpdateClockFace(now, outOfSync);
+            }
+            UpdateCountdown(now, outOfSync, next);
+            UpdateRing(now, render, outOfSync, next);
+            UpdateRingTimer(render, outOfSync, next);
+        }
+
+        void UpdateTimeline(DateTime now)
+        {
+            int mask = 0;
+            bool highlightNext = true;
+            for (int i = 0; i < punches.Length; i++)
+            {
+                bool elapsed = schedule != null && now >= schedule.Punches[i];
+                if (elapsed) mask |= 1 << i;
+                bool upcoming = schedule != null && !elapsed && highlightNext;
+                if (upcoming) highlightNext = false;
+                int state = (elapsed ? 1 : 0) | (upcoming ? 2 : 0);
+                milestoneStates[i] = state;
+            }
+            if (mask != punchMask)
+            {
+                punchMask = mask;
                 for (int i = 0; i < punches.Length; i++)
-                {
-                    bool elapsed = schedule != null && now >= schedule.Punches[i];
-                    punches[i].Text = schedule == null ? "—" : schedule.Punches[i].ToString("HH:mm");
-                    punches[i].ForeColor = elapsed ? Theme.Accent : Theme.Text;
-                    bool upcoming = schedule != null && !elapsed && highlightNext;
-                    milestones[i].Text = elapsed ? "◆" : "●";
-                    milestones[i].ForeColor = elapsed ? Theme.Accent : upcoming ? Theme.Text : Theme.Border;
-                    if (upcoming) highlightNext = false;
-                }
-                currentTime.Text = now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-                currentDate.Text = "Horário de Brasília (" + (networkClock == null ? "relógio do PC" : "NTP") + ") · " +
-                    now.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
-                clockWarning.Visible = outOfSync;
-                feedback.Visible = !outOfSync;
+                    punches[i].ForeColor = (mask & (1 << i)) != 0 ? Theme.Accent : Theme.Text;
             }
-            AlarmSchedule.AlarmEvent? next = schedule == null ? (AlarmSchedule.AlarmEvent?)null : schedule.NextEvent();
-            float progress = alert == null ? 0f : 1f;
-            if (render && !outOfSync && alert == null && next.HasValue && schedule != null)
+            if (schedule != null) timeline.Invalidate();
+        }
+
+        void TimelinePaint(object? sender, PaintEventArgs e)
+        {
+            var graphics = e.Graphics;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            float x = timeline.LogicalToDeviceUnits(28);
+            float top = NodeY(0), bottom = NodeY(7);
+            float width = timeline.LogicalToDeviceUnits(6);
+            using var track = new Pen(Theme.Border, width) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            graphics.DrawLine(track, x, top, x, bottom);
+            if (schedule == null) return;
+
+            float y = (float)TimelineY(AlarmNow);
+            bool moving = y > top && y < bottom;
+            using var dot = new SolidBrush(Theme.Text);
+            float radius = width / 2;
+            for (int i = 0; i < punches.Length; i++)
             {
-                DateTime end = next.Value.Time;
-                DateTime start = next.Value.Index == 0 ? end.AddMinutes(-5) : schedule.Punches[0];
-                for (int i = 1; i < punches.Length; i++)
-                {
-                    DateTime previous = schedule.AlertTime(i);
-                    if (previous < end && previous > start) start = previous;
-                }
-                progress = (float)Math.Max(0, Math.Min(1, (now - start).TotalSeconds /
-                    Math.Max(1, (end - start).TotalSeconds)));
+                float center = NodeY(i);
+                if (milestoneStates[i] == 2 && (!moving || Math.Abs(center - y) > width * 1.5f))
+                    graphics.FillEllipse(dot, x - radius, center - radius, width, width);
             }
-            if (render && progress != ringProgress)
+            if (!moving) return;
+            using var progress = new Pen(Theme.Accent, width) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            graphics.DrawLine(progress, x, top, x, y);
+            float diameter = timeline.LogicalToDeviceUnits(8);
+            var marker = new RectangleF(x - diameter / 2, y - diameter / 2, diameter, diameter);
+            using var fill = new SolidBrush(Theme.Accent);
+            using var outline = new Pen(Theme.Text, timeline.LogicalToDeviceUnits(2));
+            graphics.FillEllipse(fill, marker);
+            graphics.DrawEllipse(outline, marker);
+        }
+
+        int NodeY(int index) => punches[index].Top + punches[index].Height / 2;
+
+        double TimelineY(DateTime now)
+        {
+            if (schedule == null) return NodeY(0);
+            if (now <= schedule.Punches[0]) return NodeY(0);
+            if (now >= schedule.Punches[7]) return NodeY(7);
+            for (int i = 0; i < 7; i++)
             {
-                ringProgress = progress;
-                clock.Parent?.Invalidate();
+                if (now < schedule.Punches[i + 1])
+                {
+                    double span = (schedule.Punches[i + 1] - schedule.Punches[i]).TotalSeconds;
+                    double fraction = span <= 0 ? 0 : (now - schedule.Punches[i]).TotalSeconds / span;
+                    return NodeY(i) + fraction * (NodeY(i + 1) - NodeY(i));
+                }
             }
-            string remaining = outOfSync || !next.HasValue ? "--:--:--" :
-                TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling((next.Value.Time - now).TotalSeconds))).ToString(@"hh\:mm\:ss");
+            return NodeY(7);
+        }
+
+        void UpdateClockFace(DateTime now, bool outOfSync)
+        {
+            string timeText = now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            if (timeText != lastTimeText)
+            {
+                lastTimeText = timeText;
+                currentTime.Text = timeText;
+            }
+            string source = networkClock == null ? "Horário de Brasília · relógio do PC" : "Horário de Brasília · NTP";
+            if (clockSource.Text != source) clockSource.Text = source;
+            string dateText = now.ToString("dddd, dd/MM/yyyy", CultureInfo.GetCultureInfo("pt-BR"));
+            dateText = char.ToUpperInvariant(dateText[0]) + dateText[1..];
+            if (dateText != lastDateText)
+            {
+                lastDateText = dateText;
+                currentDate.Text = dateText;
+            }
+            SetVisibility(clockWarning, outOfSync);
+            SetVisibility(feedback, !outOfSync);
+        }
+
+        static void SetVisibility(Control control, bool visible)
+        {
+            if (control.Visible != visible) control.Visible = visible;
+        }
+
+        void UpdateCountdown(DateTime now, bool outOfSync, AlarmSchedule.AlarmEvent? next)
+        {
+            string remaining = outOfSync || !next.HasValue ? "--:--:--" : FormatRemaining(TimeSpan.FromSeconds(
+                Math.Max(0, Math.Ceiling((next.Value.Time - now).TotalSeconds))));
             string captionText = alert != null ? "Alarme tocando" : outOfSync ? "Sincronização obrigatória" :
                 schedule == null ? "Próximo aviso" : !next.HasValue ? "Avisos concluídos" :
-                "Próximo aviso às " + next.Value.Time.ToString(next.Value.Reminder ? "HH:mm:ss" : "HH:mm");
-            if (render)
+                "Próximo aviso às " + next.Value.Time.ToString(next.Value.Reminder ? "HH:mm:ss" : "HH:mm",
+                    CultureInfo.InvariantCulture);
+            string clockText = alert == null ? remaining : "00:00:00";
+            if (clockText != lastClockText)
             {
-                clock.Text = alert == null ? remaining : "00:00:00";
+                lastClockText = clockText;
+                clock.Text = clockText;
+            }
+            if (captionText != lastCaptionText)
+            {
+                lastCaptionText = captionText;
                 caption.Text = captionText;
+            }
+            string nextText = alert != null ? "Alarme em reprodução" : outOfSync ?
+                "Sincronize o relógio para receber os avisos" : schedule == null ? "Próxima batida · —" :
+                !next.HasValue ? "Todos os avisos concluídos" :
+                (next.Value.Reminder ? "Lembrete · " : "Aviso · ") + PunchNames[next.Value.Index] + " · " +
+                next.Value.Time.ToString(next.Value.Reminder ? "HH:mm:ss" : "HH:mm", CultureInfo.InvariantCulture);
+            if (nextText != lastNextPunchText)
+            {
+                lastNextPunchText = nextText;
+                nextPunch.Text = nextText;
             }
             string countdown = alert != null || outOfSync ? captionText :
                 "Próximo alarme · " + (!next.HasValue ? "—" : remaining);
@@ -271,6 +451,51 @@ namespace PainelAtalhos
                 lastCountdown = countdown;
                 CountdownChanged?.Invoke(countdown);
             }
+        }
+
+        static string FormatRemaining(TimeSpan value)
+        {
+            return value.Days > 0 ? value.Days + "d " + value.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture) :
+                value.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture);
+        }
+
+        void UpdateRing(DateTime now, bool render, bool outOfSync, AlarmSchedule.AlarmEvent? next)
+        {
+            float progress = alert != null ? 1f : 0f;
+            if (render && !outOfSync && alert == null && next.HasValue && schedule != null)
+            {
+                DateTime end = next.Value.Time;
+                DateTime start = next.Value.Index == 0 ? end.AddMinutes(-5) : schedule.Punches[0];
+                for (int i = 1; i < schedule.Punches.Length; i++)
+                {
+                    DateTime previous = schedule.AlertTime(i);
+                    if (previous < end && previous > start) start = previous;
+                }
+                progress = (float)Math.Max(0, Math.Min(1, (now - start).TotalSeconds /
+                    Math.Max(1, (end - start).TotalSeconds)));
+            }
+            if (render && progress != ring.Progress) ring.Progress = progress;
+        }
+
+        void UpdateRingTimer(bool render, bool outOfSync, AlarmSchedule.AlarmEvent? next)
+        {
+            bool animate = render && !outOfSync && alert == null && schedule != null && next.HasValue &&
+                ring.Progress > 0.0001f && ring.Progress < 0.9999f;
+            if (animate)
+            {
+                if (!ringTimer.Enabled) ringTimer.Start();
+            }
+            else if (ringTimer.Enabled) ringTimer.Stop();
+        }
+
+        void SmoothRingTick()
+        {
+            if (IsDisposed) return;
+            DateTime now = AlarmNow;
+            bool render = ShouldRender();
+            var next = schedule?.NextEvent();
+            UpdateRing(now, render, RequiresSync, next);
+            UpdateRingTimer(render, RequiresSync, next);
         }
 
         async void SyncClock()
@@ -306,7 +531,7 @@ namespace PainelAtalhos
 
         void RequestClockSync()
         {
-            var host = FindForm();
+            var host = HostForm();
             if (IsDisposed || host?.IsHandleCreated != true) return;
             try
             {
@@ -321,7 +546,7 @@ namespace PainelAtalhos
 
         public async void SyncWindows(Button syncWindows)
         {
-            if (NtpClock.WillChangeWindowsZone && !Dialogs.Notice(FindForm(), "Alterar o fuso do Windows",
+            if (NtpClock.WillChangeWindowsZone && !Dialogs.Notice(HostForm(), "Alterar o fuso do Windows",
                 "A sincronização também ajustará o fuso do Windows para o horário de Brasília.", "Sincronizar"))
                 return;
             syncWindows.Enabled = false;
@@ -330,72 +555,91 @@ namespace PainelAtalhos
                 int result = await Task.Run(() => NtpClock.SyncWindowsAsAdministrator());
                 if (IsDisposed) return;
                 if (result != 0)
-                    Dialogs.Notice(FindForm(), "Sincronizar hora", result == 2 ? "O servidor de horário não respondeu." :
+                    Dialogs.Notice(HostForm(), "Sincronizar hora", result == 2 ? "O servidor de horário não respondeu." :
                         "O Windows não conseguiu ajustar o relógio.");
                 Tick();
             }
             catch (System.ComponentModel.Win32Exception error)
             {
                 if (!IsDisposed && error.NativeErrorCode != 1223)
-                    Dialogs.Notice(FindForm(), "Sincronizar hora", error.Message);
+                    Dialogs.Notice(HostForm(), "Sincronizar hora", error.Message);
             }
             catch (Exception error)
             {
-                if (!IsDisposed) Dialogs.Notice(FindForm(), "Sincronizar hora", error.Message);
+                if (!IsDisposed) Dialogs.Notice(HostForm(), "Sincronizar hora", error.Message);
             }
             finally { if (!IsDisposed) syncWindows.Enabled = true; }
         }
 
-        static readonly string[] BreakNames = { "Pausa 1", "Lanche", "Pausa 2" };
-
-        static string AlarmTitle(int index, bool reminder)
-        {
-            if (reminder) return "BATER O PONTO NO WORKSPACE";
-            if (index == 0) return "Bater o ponto 5 minutos antes";
-            if (index == 7) return "Saída final";
-            return BreakNames[(index - 1) / 2] + (index % 2 == 0 ? " · Fim / retorno" : " · Início");
-        }
+        static bool IsReturn(int index) => index is 2 or 4 or 6;
 
         void ShowAlarm(AlarmSchedule.AlarmEvent alarm, AlarmSchedule current)
         {
             if (AlarmRaised != null) AlarmRaised();
             int index = alarm.Index;
             input.ReadOnly = true;
-            clear.Enabled = false;
-            string action = AlarmTitle(index, alarm.Reminder);
+            changeShift.Enabled = clear.Enabled = false;
+            bool returning = IsReturn(index);
+            string action = returning ? PunchNames[index] : "BATER PONTO NO WORKSPACE";
+            string detail = (returning ? "Batida" : PunchNames[index]) + " às " +
+                current.Punches[index].ToString("HH:mm") + (alarm.Reminder ? " · faltam 15s" : "");
             alert = new Form { Text = "DarkMacro · Alarme", ClientSize = new Size(360, 150),
                 FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.CenterScreen,
-                BackColor = Theme.Canvas, TopMost = true, ControlBox = false, Font = Font };
-            Theme.Label(alert, action, 20, 12, 320, 40, size: alarm.Reminder ? 13 : 15, bold: true);
-            Theme.Label(alert, "Batida às " + current.Punches[index].ToString("HH:mm") +
-                (alarm.Reminder ? " · faltam 15s" : ""), 20, 53, 320, 30, Theme.Accent, 12);
+                BackColor = Theme.Canvas, TopMost = true, ControlBox = false, ShowInTaskbar = false,
+                MaximizeBox = false, MinimizeBox = false, Font = Font };
+            Theme.Label(alert, action, 20, 12, 320, 40, size: returning ? 15 : 13, bold: true);
+            Theme.Label(alert, detail, 20, 53, 320, 30, Theme.Accent, 12);
             var window = alert;
-            window.AcceptButton = Theme.Button(window, alarm.Reminder ? "Okay" : "Dei standby",
+            window.KeyPreview = true;
+            window.KeyDown += delegate(object? sender, KeyEventArgs e) {
+                if (e.KeyCode != Keys.Escape) return;
+                e.SuppressKeyPress = true;
+                window.Close();
+            };
+            window.AcceptButton = Theme.Button(window, alarm.Reminder || returning || index == 0 ? "Okay" : "Dei standby",
                 200, 98, 140, 34, window.Close, true);
             window.FormClosed += delegate {
-                if (sound != null) player.Stop();
+                StopSound();
                 alert = null;
                 input.ReadOnly = false;
-                clear.Enabled = true;
+                changeShift.Enabled = clear.Enabled = true;
+                if (!IsDisposed && !shuttingDown) CheckAlarms();
             };
             Native.StyleTitleBar(window);
-            window.Show(FindForm());
+            var owner = HostForm();
+            if (owner != null) window.Show(owner); else window.Show();
             window.Activate();
-            Native.Flash(FindForm()?.Handle ?? window.Handle);
-            AlarmNotification?.Invoke(action, "Batida às " + current.Punches[index].ToString("HH:mm"));
-            if (sound != null) player.PlayLooping();
+            Native.Flash(owner?.Handle ?? window.Handle);
+            AlarmNotification?.Invoke(action, detail);
+            StopSound();
+            PlaySound();
+        }
+
+        void PlaySound()
+        {
+            alarmSound = AlarmSound.Play();
+            if (alarmSound != null) return;
+            System.Media.SystemSounds.Exclamation.Play();
+            SetFeedback("Falha ao iniciar o áudio. Confira a saída de som do Windows.", true);
+        }
+
+        void StopSound()
+        {
+            alarmSound?.Dispose();
+            alarmSound = null;
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing) {
+                shuttingDown = true;
                 SystemEvents.PowerModeChanged -= ResumeClock;
                 SystemEvents.TimeChanged -= TimeChanged;
                 timer.Dispose();
                 alarmTimer.Dispose();
+                ringTimer.Dispose();
                 if (alert != null) alert.Close();
-                player.Dispose();
-                sound?.Dispose();
+                StopSound();
             }
             base.Dispose(disposing);
         }

@@ -88,14 +88,26 @@ namespace PainelAtalhos
             }
         }
 
+        static readonly string[] NtpServers = { "pool.ntp.br", "time.google.com", "pool.ntp.org" };
+
         public static NtpClock? Query()
+        {
+            foreach (var server in NtpServers)
+            {
+                var clock = Query(server);
+                if (clock != null) return clock;
+            }
+            return null;
+        }
+
+        static NtpClock? Query(string server)
         {
             try
             {
                 using (var client = new UdpClient())
                 {
                     client.Client.ReceiveTimeout = 2500;
-                    client.Connect("pool.ntp.br", 123);
+                    client.Connect(server, 123);
                     var packet = new byte[48];
                     packet[0] = 0x23;
                     var nonce = Guid.NewGuid().ToByteArray();

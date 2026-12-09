@@ -69,6 +69,12 @@ internal sealed class ColorMessageEditor : Scintilla
         }
     }
 
+    protected override void OnLeave(EventArgs e)
+    {
+        if (SelectionStart != SelectionEnd) SetEmptySelection(CurrentPosition);
+        base.OnLeave(e);
+    }
+
     protected override bool IsInputKey(Keys keyData) =>
         (keyData & Keys.KeyCode) != Keys.Tab &&
         (singleLine && (keyData & Keys.KeyCode) == Keys.Enter || base.IsInputKey(keyData));
