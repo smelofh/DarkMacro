@@ -48,6 +48,23 @@ namespace PainelAtalhos
         public event Action<string, string>? AlarmNotification;
         public event Action<string>? CountdownChanged;
         public event Action? ClockHourChanged;
+        internal bool RememberShift { get; private set; }
+
+        internal void SetRememberShift(bool enabled)
+        {
+            DesktopPreferences.SavedShift = enabled ? schedule?.FormattedPunches() ?? "" : null;
+            RememberShift = enabled;
+        }
+
+        internal void RestoreSavedShift()
+        {
+            var saved = DesktopPreferences.SavedShift;
+            RememberShift = saved != null;
+            if (string.IsNullOrEmpty(saved)) return;
+            try { ActivateSchedule(AlarmSchedule.Parse(saved, AlarmNow)); }
+            catch (FormatException) { SetFeedback("Escala salva inválida. Cole os horários novamente.", true); }
+        }
+
         public bool RequiresSync { get; private set; }
         const string ActiveScheduleMessage = "Alarmes ativos nesta sessão, inclusive na bandeja.";
         const string Guide = "Cole os horários da folha de ponto para ativar os alarmes.";
@@ -131,13 +148,22 @@ namespace PainelAtalhos
             SystemEvents.TimeChanged += TimeChanged;
         }
 
-        internal void CancelShiftEditOutside(Control? clicked)
+        internal void FinishShiftEditOutside(Control? clicked)
         {
-            if (schedule == null || !inputRow.Visible || clicked == inputRow || inputRow.Contains(clicked) ||
+            if (!inputRow.Visible || input.ReadOnly || clicked == inputRow || inputRow.Contains(clicked) ||
                 clicked == firstColumn || clicked == secondColumn || clicked == clear ||
-                clicked == input.ContextMenuStrip && clicked != null) return;
+                (clicked != null && clicked == input.ContextMenuStrip)) return;
 
-            ShowScheduleText(schedule.FormattedPunches());
+            string text = input.Text.Trim();
+            string? activeHours = schedule?.FormattedPunches();
+            if (text.Length > 0 && text != activeHours)
+            {
+                LoadSchedule();
+                return;
+            }
+            if (activeHours == null) return;
+
+            ShowScheduleText(activeHours);
             firstColumn.Visible = secondColumn.Visible = false;
             SetEntryMode(false);
             SetFeedback(ActiveScheduleMessage, false, Theme.Accent);
@@ -151,6 +177,7 @@ namespace PainelAtalhos
 
         void SetSchedule(AlarmSchedule? next)
         {
+            if (RememberShift) DesktopPreferences.SavedShift = next?.FormattedPunches() ?? "";
             schedule = next;
             shiftSummary.Text = next == null ? "" : $"Jornada das {next.Punches[0]:HH:mm} às {next.Punches[^1]:HH:mm}";
             SetEntryMode(next == null);
@@ -583,21 +610,21 @@ namespace PainelAtalhos
             string action = returning ? PunchNames[index] : "BATER PONTO NO WORKSPACE";
             string detail = (returning ? "Batida" : PunchNames[index]) + " às " +
                 current.Punches[index].ToString("HH:mm") + (alarm.Reminder ? " · faltam 15s" : "");
-            alert = new Form { Text = "DarkMacro · Alarme", ClientSize = new Size(360, 150),
-                FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.CenterScreen,
-                BackColor = Theme.Canvas, TopMost = true, ControlBox = false, ShowInTaskbar = false,
-                MaximizeBox = false, MinimizeBox = false, Font = Font };
-            Theme.Label(alert, action, 20, 12, 320, 40, size: returning ? 15 : 13, bold: true);
-            Theme.Label(alert, detail, 20, 53, 320, 30, Theme.Accent, 12);
-            var window = alert;
+            var window = new PopupWindow("DarkMacro · Alarme", new Size(416, 194)) {
+                TopMost = true, ControlBox = false, StartPosition = FormStartPosition.CenterScreen
+            };
+            alert = window;
+            window.Header("\uE7E7", action, returning ? 15 : 13);
+            Theme.Label(window, detail, 24, 73, 368, 40, Theme.Accent, 12, true);
+            var footer = window.Footer(132);
             window.KeyPreview = true;
             window.KeyDown += delegate(object? sender, KeyEventArgs e) {
                 if (e.KeyCode != Keys.Escape) return;
                 e.SuppressKeyPress = true;
                 window.Close();
             };
-            window.AcceptButton = Theme.Button(window, alarm.Reminder || returning || index == 0 ? "Okay" : "Dei standby",
-                200, 98, 140, 34, window.Close, true);
+            window.AcceptButton = Theme.Button(footer, alarm.Reminder || returning || index == 0 ? "Okay" : "Dei standby",
+                254, 13, 140, 36, window.Close, true);
             window.FormClosed += delegate {
                 StopSound();
                 alert = null;
@@ -605,7 +632,7 @@ namespace PainelAtalhos
                 changeShift.Enabled = clear.Enabled = true;
                 if (!IsDisposed && !shuttingDown) CheckAlarms();
             };
-            Native.StyleTitleBar(window);
+
             var owner = HostForm();
             if (owner != null) window.Show(owner); else window.Show();
             window.Activate();

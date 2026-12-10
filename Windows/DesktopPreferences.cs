@@ -15,6 +15,17 @@ internal static class DesktopPreferences
         set => Registry.SetValue(@"HKEY_CURRENT_USER\" + Preferences, "FirstNameOnly", value ? 1 : 0, RegistryValueKind.DWord);
     }
 
+    internal static string? SavedShift
+    {
+        get => Registry.GetValue(@"HKEY_CURRENT_USER\" + Preferences, "SavedShift", null) as string;
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(Preferences);
+            if (value == null) key.DeleteValue("SavedShift", false);
+            else key.SetValue("SavedShift", value, RegistryValueKind.String);
+        }
+    }
+
     internal static bool StartWithWindows
     {
         get => string.Equals(Registry.GetValue(@"HKEY_CURRENT_USER\" + Startup, StartupName, null) as string,

@@ -160,6 +160,9 @@ namespace PainelAtalhos
         const string MigrationBackupSuffix = ".v1-v2.bak";
         readonly string portable, local, legacyPortable, legacyLocal;
         readonly string writePath;
+        readonly object saveLock = new();
+        List<SavedNote> notes = new();
+        Settings? savedSettings;
         string? unprotectedFile;
         public SettingsStore(string folder, string localFolder)
         {
@@ -184,10 +187,11 @@ namespace PainelAtalhos
             notice = "";
             var otherPath = writePath == portable ? local : portable;
             var source = new[] { writePath, otherPath, legacyPortable, legacyLocal }.FirstOrDefault(File.Exists);
-            if (source == null) return Settings.Defaults();
+            if (source == null) return savedSettings = Settings.Defaults();
             Settings result;
             bool legacy;
-            try { result = Read(source, out legacy); }
+            try { result = Read(source, out legacy, out notes);
+                savedSettings = result; }
             catch (Exception error)
             {
                 notice = "Configuração inválida. Exibindo os padrões. " + error.Message;
@@ -197,7 +201,7 @@ namespace PainelAtalhos
                     unprotectedFile = source;
                     notice += " O backup falhou e o arquivo original foi protegido.";
                 }
-                return Settings.Defaults();
+                return savedSettings = Settings.Defaults();
             }
             if (!legacy) RemoveMigrationBackup(source + MigrationBackupSuffix);
             if (legacy || source != writePath)
@@ -228,10 +232,11 @@ namespace PainelAtalhos
             return result;
         }
 
-        public static Settings Read(string path) => Read(path, out _);
+        public static Settings Read(string path) => Read(path, out _, out _);
 
-        static Settings Read(string path, out bool legacy)
+        static Settings Read(string path, out bool legacy, out List<SavedNote> notes)
         {
+            notes = new();
             var contents = File.ReadAllText(path, Encoding.UTF8);
             legacy = !contents.AsSpan().TrimStart().StartsWith("{", StringComparison.Ordinal);
             if (legacy) return ReadLegacy(contents);
@@ -244,6 +249,8 @@ namespace PainelAtalhos
                     throw new InvalidDataException("A configuração contém uma macro incompleta.");
                 if (item.IsDestination && !item.CustomName) item.Name = Shortcut.DestinationName(item.Title);
             }
+            notes = document.Notes?.Where(note => note != null && note.Text != null && Guid.TryParseExact(note.Id, "N", out _))
+                .DistinctBy(note => note.Id, StringComparer.OrdinalIgnoreCase).ToList() ?? new();
             var settings = new Settings(document.Entries, document.Active, document.Attendant);
             settings.Validate();
             return settings;
@@ -302,6 +309,74 @@ namespace PainelAtalhos
 
         public void Save(Settings settings)
         {
+            lock (saveLock)
+            {
+                Write(settings, notes);
+                savedSettings = settings;
+            }
+        }
+
+        internal void SaveNote(SavedNote note)
+        {
+            lock (saveLock)
+            {
+                var next = notes.Where(item => !string.Equals(item.Id, note.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+                next.Add(note);
+                Write(savedSettings ?? Settings.Defaults(), next);
+                notes = next;
+            }
+        }
+
+        internal void DeleteNote(string id)
+        {
+            lock (saveLock)
+            {
+                var next = notes.Where(note => !string.Equals(note.Id, id, StringComparison.OrdinalIgnoreCase)).ToList();
+                Write(savedSettings ?? Settings.Defaults(), next);
+                notes = next;
+            }
+        }
+
+        internal SavedNote[] LoadNotes()
+        {
+            lock (saveLock)
+            {
+                var folder = Path.Combine(Path.GetDirectoryName(writePath)!, "Notas");
+                if (!Directory.Exists(folder)) return notes.ToArray();
+                var legacy = new List<(string TextPath, string SizePath)>();
+                var next = notes.ToList();
+                foreach (var file in new DirectoryInfo(folder).GetFiles("*.txt"))
+                {
+                    var id = Path.GetFileNameWithoutExtension(file.Name);
+                    if (!Guid.TryParseExact(id, "N", out _)) continue;
+                    string text = File.ReadAllText(file.FullName);
+                    var sizeFile = Path.ChangeExtension(file.FullName, ".size");
+                    var size = File.Exists(sizeFile) ? File.ReadAllText(sizeFile).Split(' ') : [];
+                    int width = 0, height = 0;
+                    if (size.Length == 2) { int.TryParse(size[0], out width); int.TryParse(size[1], out height); }
+                    var existing = next.Find(note => string.Equals(note.Id, id, StringComparison.OrdinalIgnoreCase));
+                    if (existing == null) next.Add(new SavedNote(id, text, file.LastWriteTime, width, height));
+                    if (existing == null || existing.Text == text) legacy.Add((file.FullName, sizeFile));
+                }
+                if (next.Count != notes.Count)
+                {
+                    Write(savedSettings ?? Settings.Defaults(), next);
+                    notes = next;
+                }
+                foreach (var files in legacy)
+                {
+                    RemoveMigrationBackup(files.TextPath);
+                    if (!File.Exists(files.TextPath)) RemoveMigrationBackup(files.SizePath);
+                }
+                try { Directory.Delete(folder); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                return notes.ToArray();
+            }
+        }
+
+        void Write(Settings settings, List<SavedNote> notes)
+        {
             if (unprotectedFile == writePath)
                 throw new IOException("Faça backup do arquivo de configuração original antes de salvá-lo.");
             settings.Validate();
@@ -311,7 +386,7 @@ namespace PainelAtalhos
             {
                 using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    var document = new SettingsDocument(3, settings.Active, settings.Attendant, settings.Entries);
+                    var document = new SettingsDocument(3, settings.Active, settings.Attendant, settings.Entries, notes);
                     JsonSerializer.Serialize(stream, document, SettingsJson.Default.SettingsDocument);
                     stream.Flush(flushToDisk: true);
                 }
@@ -342,7 +417,9 @@ namespace PainelAtalhos
         static string Decode(string value) { return value.Replace("%0A", "\n").Replace("%0D", "\r").Replace("%09", "\t").Replace("%25", "%"); }
     }
 
-    internal sealed record SettingsDocument(int Version, bool Active, string Attendant, List<Shortcut> Entries);
+    internal sealed record SavedNote(string Id, string Text, DateTime Updated, int Width = 0, int Height = 0);
+
+    internal sealed record SettingsDocument(int Version, bool Active, string Attendant, List<Shortcut> Entries, List<SavedNote>? Notes = null);
 
     [JsonSourceGenerationOptions(IncludeFields = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
     [JsonSerializable(typeof(SettingsDocument))]

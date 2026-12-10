@@ -17,11 +17,13 @@ namespace PainelAtalhos
         readonly Label status, activity, horizontalOffset, verticalOffset, legacyKey;
         readonly ColorMessageEditor name, target;
         readonly ColorMessageEditor body;
+        readonly Label destinationPreview;
         readonly Button test, delete, save;
         bool loadingDraft;
         readonly ThemeButton[] keys = new ThemeButton[12];
         readonly MacroSwitch toggle, selectionMode, pressEnter;
         readonly AlarmPanel alarms;
+        readonly NotesPanel notes;
         readonly UpdateButton update;
         bool checkingUpdates, requestedUpdateResult;
         CancellationTokenSource? updateOperation;
@@ -34,7 +36,7 @@ namespace PainelAtalhos
         bool exitRequested, firstNameOnly;
         Func<Task<bool>>? saveAttendant;
         bool savingSettings, exitInProgress;
-        enum Section { Macros, Alarms }
+        enum Section { Macros, Alarms, Notes, Config }
 
         public PanelWindow(SettingsStore store, Settings settings, string notice, bool startInTray)
         {
@@ -57,10 +59,6 @@ namespace PainelAtalhos
             });
             trayMenu.Items.Add(firstName);
             var startup = new ToolStripMenuItem("Iniciar com o Windows") { Checked = DesktopPreferences.StartWithWindows };
-            startup.Click += (_, _) => Try(() => {
-                DesktopPreferences.StartWithWindows = !startup.Checked;
-                startup.Checked = !startup.Checked;
-            });
             trayMenu.Items.Add(startup);
             trayMenu.Items.Add("Sair", null, async (_, _) => await ExitFromTray());
             tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) RestoreFromTray(); };
@@ -96,6 +94,23 @@ namespace PainelAtalhos
             var left = Theme.Add(this, new Card(), 224, 88, 250, 514);
             var right = Theme.Add(this, new Card(), 490, 88, 486, 514);
             alarms = Theme.Add(this, new AlarmPanel(), 224, 88, 752, 514);
+            notes = Theme.Add(this, new NotesPanel(store), 224, 88, 752, 514);
+            var config = Theme.Add(this, new Card(), 224, 88, 752, 200);
+            MacroSwitch startupSwitch = null!, rememberSwitch = null!;
+            void ChangeStartup() => Try(() => {
+                DesktopPreferences.StartWithWindows = !DesktopPreferences.StartWithWindows;
+                startup.Checked = DesktopPreferences.StartWithWindows;
+                startupSwitch.SetActive(startup.Checked);
+            });
+            startupSwitch = AddEditorSwitch(config, "Iniciar com o Windows", 20, 22, ChangeStartup);
+            startupSwitch.SetActive(startup.Checked);
+            startup.Click += (_, _) => ChangeStartup();
+            Theme.Label(config, "Abre o DarkMacro na bandeja quando você entra no Windows.", 69, 49, 650, 24, Theme.Muted);
+            rememberSwitch = AddEditorSwitch(config, "Lembrar horários da jornada", 20, 104, () => Try(() => {
+                alarms.SetRememberShift(!alarms.RememberShift);
+                rememberSwitch.SetActive(alarms.RememberShift);
+            }));
+            Theme.Label(config, "Ao abrir o programa, ativa a última escala salva.", 69, 131, 650, 24, Theme.Muted);
             AddAttendantEditor(sidebar);
             var nextAlarm = Theme.Label(this, "Próximo alarme · —", 739, 23, 237, 40, Theme.Accent, 11, true);
             nextAlarm.TextAlign = ContentAlignment.MiddleRight;
@@ -103,7 +118,7 @@ namespace PainelAtalhos
             syncWindows = Theme.Button(this, "Sincronizar hora", 770, 23, 206, 40,
                 () => alarms.SyncWindows(syncWindows), true);
             syncWindows.Font = Theme.Font(11, true);
-            ThemeButton macrosTab = null!, alarmTab = null!;
+            ThemeButton macrosTab = null!, alarmTab = null!, notesTab = null!, configTab = null!;
             Button syncNotice = Theme.Button(this, "Sincronização obrigatória", 739, 23, 237, 40,
                 () => alarmTab.PerformClick(), true);
             syncNotice.Font = Theme.Font(10, true);
@@ -120,23 +135,36 @@ namespace PainelAtalhos
             Action<Section> switchTab = tab => {
                 current = tab;
                 left.Visible = right.Visible = current == Section.Macros;
+                notes.Visible = current == Section.Notes;
+                if (notes.Visible) notes.LoadNotes();
+                notesTab.MarkSelected(current == Section.Notes);
+                config.Visible = current == Section.Config;
                 alarms.Visible = current == Section.Alarms;
                 updateSyncHeader();
-                section.Text = current == Section.Alarms ? "Alarmes da jornada" : "Suas macros";
-                subtitle.Text = current == Section.Alarms ? "Início de pausa/lanche e saída avisam 5 min e 15s antes. Retornos, 1min15s." :
+                section.Text = current == Section.Notes ? "Notas" : current == Section.Config ? "Config" : current == Section.Alarms ? "Alarmes da jornada" : "Suas macros";
+                subtitle.Text = current == Section.Notes ? "Notas recentes" : current == Section.Config ? "" : current == Section.Alarms ? "Início de pausa/lanche e saída avisam 5 min e 15s antes. Retornos, 1min15s." :
                     "Respostas prontas a uma tecla de distância.";
+                configTab.MarkSelected(current == Section.Config);
                 macrosTab.MarkSelected(current == Section.Macros);
                 alarmTab.MarkSelected(current == Section.Alarms);
             };
             var navigation = Theme.Add(sidebar, new FlowLayoutPanel {
                 FlowDirection = FlowDirection.TopDown, WrapContents = false
-            }, 12, 100, 176, 88);
+            }, 12, 100, 176, 180);
             macrosTab = (ThemeButton)Theme.Button(navigation, "Macros", 0, 0, 176, 42, () => switchTab(Section.Macros));
             alarmTab = (ThemeButton)Theme.Button(navigation, "Alarmes", 0, 0, 176, 42, async () => {
                 if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Alarms);
             });
             macrosTab.Margin = new Padding(0, 0, 0, 4);
-            alarmTab.Margin = Padding.Empty;
+            alarmTab.Margin = macrosTab.Margin;
+            notesTab = (ThemeButton)Theme.Button(navigation, "Notas", 0, 0, 176, 42, async () => {
+                if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Notes);
+            });
+            notesTab.Margin = macrosTab.Margin;
+            configTab = (ThemeButton)Theme.Button(navigation, "Config", 0, 0, 176, 42, async () => {
+                if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Config);
+            });
+            configTab.Margin = Padding.Empty;
             switchTab(Section.Macros);
             alarms.AlarmRaised += delegate {
                 RestoreFromTray();
@@ -185,19 +213,18 @@ namespace PainelAtalhos
             Theme.Label(destination, "Título (ou parte) da janela de destino", 0, 0, 446, 22, Theme.Muted);
             target = Theme.Edit(destination, "Título da janela de destino", 0, 26, 446, 36);
             Theme.Label(destination, "Posição do clique", 0, 69, 240, 21, Theme.Muted, 8.5f);
-            AddArrow(destination, "↑", "Mover para cima", 38, 91, 0, -5);
-            AddArrow(destination, "←", "Mover para a esquerda", 0, 122, -5, 0);
-            AddArrow(destination, "→", "Mover para a direita", 76, 122, 5, 0);
-            AddArrow(destination, "↓", "Mover para baixo", 38, 153, 0, 5);
+            Theme.Add(destination, new DirectionPad(MoveOffset), 0, 93, 104, 94);
             horizontalOffset = Theme.Label(destination, "", 134, 102, 150, 22, Theme.Muted);
             verticalOffset = Theme.Label(destination, "", 134, 127, 150, 22, Theme.Muted);
             pressEnter = AddEditorSwitch(destination, "Apertar Enter depois de colar", 128, 161, () => {
                 draft.SendEnter = !draft.SendEnter;
                 pressEnter?.SetActive(draft.SendEnter);
+                UpdateDestinationPreview();
                 UpdateSaveButton();
             });
-            Theme.Label(destination, "Envie dados de clientes apenas a serviços autorizados.", 0, 195, 446, 28,
-                Color.FromArgb(245, 185, 66), 8.5f);
+            destinationPreview = Theme.Label(destination, "", 0, 195, 446, 28, Theme.Muted, 9);
+            destinationPreview.AutoEllipsis = true;
+            destinationPreview.UseMnemonic = false;
 
             delete = Theme.Button(right, "Excluir", 20, 460, 100, 36, Delete);
             delete.ForeColor = Theme.Error;
@@ -205,7 +232,10 @@ namespace PainelAtalhos
             save = Theme.Button(right, "Salvar", 346, 460, 120, 36, async () => await Save(), true);
             name.TextChanged += (_, _) => UpdateSaveButton();
             body.TextChanged += (_, _) => UpdateSaveButton();
-            target.TextChanged += (_, _) => UpdateSaveButton();
+            target.TextChanged += (_, _) => {
+                UpdateDestinationPreview();
+                UpdateSaveButton();
+            };
 
             status = Theme.Label(this, "", 224, 607, 420, 47, Theme.Muted);
             var credit = Theme.Label(this, "Feito com amor por", 650, 623, 102, 20, Theme.Muted, 8);
@@ -227,7 +257,11 @@ namespace PainelAtalhos
                 Report(notice.Length == 0 ? (this.settings.Active ? "Pressione uma tecla configurada para testar sua macro." :
                     "Macros desativadas. Você ainda pode editar e testar pelo painel.") : notice, notice.Length != 0);
             };
-            Shown += delegate { CheckUpdates(false); };
+            Shown += delegate {
+                Try(alarms.RestoreSavedShift);
+                rememberSwitch.SetActive(alarms.RememberShift);
+                CheckUpdates(false);
+            };
             if (startInTray) Shown += (_, _) => Hide();
             Shown += (_, _) => BeginInvoke(RevealFirstFrame);
             Application.AddMessageFilter(this);
@@ -262,6 +296,7 @@ namespace PainelAtalhos
                 if (!Visible) RestoreFromTray();
                 if (saveAttendant != null && !await saveAttendant()) return;
                 if (!await ConfirmDraft()) return;
+                alarms.FinishShiftEditOutside(null);
                 exitRequested = true;
                 Close();
             }
@@ -276,7 +311,7 @@ namespace PainelAtalhos
                 var window = clicked == null ? Form.ActiveForm : clicked.FindForm();
                 if (window == this || (window != null && window.Owner == this))
                 {
-                    alarms.CancelShiftEditOutside(clicked);
+                    alarms.FinishShiftEditOutside(clicked);
                     Control? active = window.ActiveControl;
                     while (active is ContainerControl container && container.ActiveControl != null)
                         active = container.ActiveControl;
@@ -459,6 +494,7 @@ namespace PainelAtalhos
                 BeginInvoke(async () => await ExitFromTray());
                 return;
             }
+            if (!notes.CloseNotes()) { e.Cancel = true; exitRequested = false; return; }
             closing = true;
             updateOperation?.Cancel();
             hotkeys.Dispose();
@@ -472,11 +508,6 @@ namespace PainelAtalhos
             var text = Theme.Label(parent, label, x + 49, y, parent.Width - x - 49, 24);
             text.Click += delegate { control.PerformClick(); };
             return control;
-        }
-
-        void AddArrow(Control parent, string symbol, string label, int x, int y, int dx, int dy)
-        {
-            Theme.Button(parent, symbol, x, y, 34, 28, () => MoveOffset(dx, dy)).AccessibleName = label;
         }
 
         void MoveOffset(int x, int y)
@@ -554,6 +585,14 @@ namespace PainelAtalhos
             test.Text = draft.IsDestination ? "Testar posição" : "Prévia";
             UpdateSaveButton();
         }
+        void UpdateDestinationPreview()
+        {
+            var title = target.Text.Trim();
+            destinationPreview.Text = title.Length == 0 ? "Informe a janela que vai receber o texto selecionado." :
+                $"{draft.Caption} cola a seleção em “{title}”" +
+                (draft.SendEnter ? " e pressiona Enter." : ".");
+        }
+
         void ShowKey()
         {
             for (int i = 0; i < keys.Length; i++)
@@ -562,6 +601,7 @@ namespace PainelAtalhos
                 key.Enabled = OwnerOf((int)(Keys.F1 + i)) == null;
                 key.MarkSelected(draft.Modifiers == 0 && draft.Key == key.Text);
             }
+            UpdateDestinationPreview();
             legacyKey.Text = draft.VirtualKey != 0 &&
                 (draft.Modifiers != 0 || draft.VirtualKey < (int)Keys.F1 || draft.VirtualKey > (int)Keys.F12) ?
                 "Atalho salvo: " + draft.Caption : "";

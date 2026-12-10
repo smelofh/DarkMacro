@@ -74,8 +74,9 @@ namespace PainelAtalhos
                 Diagnostics.Record(error);
             }
             catch (Exception logError) when (logError is IOException or UnauthorizedAccessException) { }
-            MessageBox.Show("O DarkMacro encontrou um erro. Consulte erros.log na pasta DarkMacro do LocalAppData.",
-                "DarkMacro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            const string message = "Consulte erros.log na pasta DarkMacro do LocalAppData.";
+            try { Dialogs.Notice(null, "O DarkMacro encontrou um erro", message); }
+            catch { MessageBox.Show(message, "Erro no DarkMacro", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
         static int Verify(string report)
