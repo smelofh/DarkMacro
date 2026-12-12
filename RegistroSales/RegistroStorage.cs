@@ -131,7 +131,9 @@ internal sealed class RegistroStorage
             var arquivo = Path.Combine(dir, $"{data:dd-MM-yyyy}.txt");
             if (!File.Exists(arquivo)) return lista;
             var quando = File.GetLastWriteTime(arquivo);
-            foreach (var bloco in File.ReadAllText(arquivo).Split(new[] { "\n\n" }, StringSplitOptions.RemoveEmptyEntries).Reverse())
+            string conteudo = File.ReadAllText(arquivo).Replace("\r\n", "\n");
+            var blocos = System.Text.RegularExpressions.Regex.Split(conteudo.Trim(), "\\n{2,}(?=N° do pedido:)");
+            foreach (var bloco in blocos.Reverse())
             {
                 string caso = "", nome = "", motivo = "", acao = "", campo = "";
                 foreach (var bruta in bloco.Replace("\r\n", "\n").Split('\n'))
@@ -141,9 +143,8 @@ internal sealed class RegistroStorage
                     else if (linha.StartsWith("Nome do entregador:")) { nome = DepoisDoRotulo(linha); campo = "nome"; }
                     else if (linha.StartsWith("Motivo do contato:")) { motivo = DepoisDoRotulo(linha); campo = "motivo"; }
                     else if (linha.StartsWith("Ação tomada:")) { acao = DepoisDoRotulo(linha); campo = "acao"; }
-                    else if (campo.Length > 0 && linha.Trim().Length > 0)
+                    else if (campo.Length > 0)
                     {
-                        // continuação de campo multilinha (Motivo/Ação)
                         switch (campo)
                         {
                             case "motivo": motivo += "\n" + linha; break;
@@ -177,6 +178,51 @@ internal sealed class RegistroStorage
         }
         catch { }
         return dias;
+    }
+
+    public void ExcluirHistoricos(IReadOnlyCollection<AtendimentoHistorico> items)
+    {
+        if (State == null) throw new InvalidOperationException("O histórico não está carregado.");
+        var removed = new List<AtendimentoHistorico>();
+        try
+        {
+            foreach (var item in items)
+            {
+                var match = State.History.FirstOrDefault(h => h.FinishedAt.Date == item.FinishedAt.Date &&
+                    RegistroFormatter.Format(h) == RegistroFormatter.Format(item));
+                if (match != null) { State.History.Remove(match); removed.Add(match); }
+            }
+            Salvar(State);
+            foreach (var group in items.GroupBy(i => i.FinishedAt.Date))
+                ExcluirDoDiario(group.Key, group.Select(RegistroFormatter.Format).ToList());
+        }
+        catch
+        {
+            State.History.InsertRange(0, removed);
+            try { Salvar(State); } catch { }
+            throw;
+        }
+    }
+
+    static void ExcluirDoDiario(DateTime data, List<string> registros)
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "Registro");
+        string path = Path.Combine(dir, $"{data:dd-MM-yyyy}.txt");
+        if (!File.Exists(path)) return;
+        string original = File.ReadAllText(path).Replace("\r\n", "\n");
+        var blocks = System.Text.RegularExpressions.Regex.Split(original.Trim(), "\\n{2,}(?=N° do pedido:)").ToList();
+        foreach (var registro in registros)
+        {
+            string target = registro.Replace("\r\n", "\n").Trim();
+            int index = blocks.FindIndex(block => block.Trim() == target);
+            if (index < 0) throw new IOException($"O atendimento de {data:dd/MM/yyyy} não foi localizado no TXT diário; o histórico foi mantido para evitar exclusão parcial.");
+            blocks.RemoveAt(index);
+        }
+        if (blocks.Count == 0) { File.Delete(path); return; }
+        string temporary = path + ".tmp";
+        File.WriteAllText(temporary, string.Join("\n\n", blocks) + "\n\n",
+            new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.Move(temporary, path, overwrite: true);
     }
 
     static string DepoisDoRotulo(string linha)

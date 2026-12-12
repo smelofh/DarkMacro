@@ -87,7 +87,8 @@ internal sealed class RegistroSalesPanel : UserControl
         historyList = new FlatListBox
         {
             Dock = DockStyle.Fill, BackColor = Theme.Field, ForeColor = Theme.Text,
-            BorderStyle = BorderStyle.None, Font = Theme.Font(9), IntegralHeight = false
+            BorderStyle = BorderStyle.None, Font = Theme.Font(9), IntegralHeight = false,
+            SelectionMode = SelectionMode.MultiExtended
         };
         historyList.Scrolled += HideHistoryScrollBar;
         listArea.Controls.Add(historyList);
@@ -467,6 +468,24 @@ internal sealed class RegistroSalesPanel : UserControl
         SetStatus($"Copiado às {DateTime.Now:HH:mm}");
     }
 
+    void ExcluirHistoricoSelecionado()
+    {
+        var items = historyList.SelectedIndices.Cast<int>().Where(i => i >= 0 && i < filtrados.Count)
+            .Select(i => filtrados[i]).ToArray();
+        if (items.Length == 0) { SetStatus("Selecione um atendimento do histórico para apagar."); return; }
+        try
+        {
+            storage.ExcluirHistoricos(items);
+            RefiltrarHistorico();
+            SetStatus(items.Length == 1 ? "Atendimento apagado do histórico e do arquivo diário." :
+                $"{items.Length} atendimentos apagados do histórico e dos arquivos diários.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Dialogs.Notice(FindForm(), "Não foi possível apagar o atendimento", error.Message);
+        }
+    }
+
     void ReabrirSelecionado()
     {
         var h = HistoricoSelecionado();
@@ -552,11 +571,17 @@ internal sealed class RegistroSalesPanel : UserControl
             if (msg.Msg != 0x0100 || painel.IsDisposed || !painel.Visible ||
                 Form.ActiveForm != painel.FindForm()) return false;
             var key = (Keys)(int)msg.WParam;
+            if (key == Keys.A && Control.ModifierKeys == Keys.Control && painel.mostrandoHistorico)
+            {
+                for (int i = 0; i < painel.historyList.Items.Count; i++) painel.historyList.SetSelected(i, true);
+                return true;
+            }
             if (key == Keys.Delete && Control.ModifierKeys == Keys.None)
             {
                 var focused = Control.FromChildHandle(msg.HWnd);
                 if (focused is ColorMessageEditor) return false;
-                painel.DescartarAtivo();
+                if (painel.mostrandoHistorico) painel.ExcluirHistoricoSelecionado();
+                else painel.DescartarAtivo();
                 return true;
             }
             if (Control.ModifierKeys != Keys.Control) return false;

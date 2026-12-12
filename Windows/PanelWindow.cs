@@ -45,7 +45,9 @@ namespace PainelAtalhos
             this.store = store;
             this.settings = settings;
             Opacity = 0;
-            string version = "v" + typeof(PanelWindow).Assembly.GetName().Version!.ToString(3);
+            string version = "v" + (Attribute.GetCustomAttribute(typeof(PanelWindow).Assembly,
+                typeof(System.Reflection.AssemblyInformationalVersionAttribute)) as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion
+                ?? typeof(PanelWindow).Assembly.GetName().Version!.ToString(3);
             Text = "DarkMacro · " + version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             var trayMenu = new ContextMenuStrip();

@@ -10,7 +10,9 @@
     <AssemblyName>DarkMacro</AssemblyName>
     <RootNamespace>PainelAtalhos</RootNamespace>
     <ApplicationIcon>DarkMacro.ico</ApplicationIcon>
-    <Version>4.1.8</Version>
+    <Version>4.1.8.1</Version>
+    <InformationalVersion>4.1.8 alpha1</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>DarkMacro</Product>
     <Company>Sergio Melo</Company>
     <Copyright>Sergio Melo</Copyright>
