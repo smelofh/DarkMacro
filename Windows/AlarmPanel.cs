@@ -27,6 +27,9 @@ namespace PainelAtalhos
         Form? hostForm;
         NtpClock? networkClock;
         bool syncingClock, syncAgain;
+        bool correctingClock, clockNoticePending;
+        DateTime lastCorrectionAttempt = DateTime.MinValue;
+        public event Action? ClockCorrected;
         readonly System.Diagnostics.Stopwatch syncTimer = System.Diagnostics.Stopwatch.StartNew();
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
@@ -83,6 +86,7 @@ namespace PainelAtalhos
             var pasteInput = Theme.Edit(form, "Horários do Workspace", 20, 47, 611, 40);
             inputRow = pasteInput.Parent!;
             shiftSummary = Theme.Label(form, "", 20, 47, 466, 40, Theme.Text, 12, true);
+            shiftSummary.AutoEllipsis = true;
             changeShift = Theme.Button(form, "Trocar escala", 503, 49, 128, 36, () => {
                 SetEntryMode(true);
                 pasteInput.Focus();
@@ -117,7 +121,7 @@ namespace PainelAtalhos
             nextPunch = Theme.Label(countdown, "", 19, 342, 330, 28, Theme.Muted, 9);
             nextPunch.AutoEllipsis = true;
             currentTime.TextAlign = currentDate.TextAlign = clockSource.TextAlign = nextPunch.TextAlign = ContentAlignment.MiddleCenter;
-            clockWarning = Theme.Label(form, "Hora dessincronizada. Sincronize para receber os alarmes.",
+            clockWarning = Theme.Label(form, "Horário incorreto. Tentando corrigir automaticamente…",
                 20, 9, 552, 29, Theme.Error);
             clockWarning.Visible = false;
             timeline = Theme.Add(this, new Card(), 384, 134, 368, 380);
@@ -175,11 +179,17 @@ namespace PainelAtalhos
             shiftSummary.Visible = changeShift.Visible = !editing;
         }
 
+        static string WorkloadText(TimeSpan value)
+        {
+            return $"{(int)value.TotalHours}h{value.Minutes:00}";
+        }
+
         void SetSchedule(AlarmSchedule? next)
         {
             if (RememberShift) DesktopPreferences.SavedShift = next?.FormattedPunches() ?? "";
             schedule = next;
-            shiftSummary.Text = next == null ? "" : $"Jornada das {next.Punches[0]:HH:mm} às {next.Punches[^1]:HH:mm}";
+            shiftSummary.Text = next == null ? "" :
+                $"Jornada das {next.Punches[0]:HH:mm} às {next.Punches[^1]:HH:mm} · Carga horária: {WorkloadText(next.Workload)}";
             SetEntryMode(next == null);
             if (next == null) Array.Fill(punchLabels, "—");
             else for (int i = 0; i < punchLabels.Length; i++)
@@ -329,9 +339,18 @@ namespace PainelAtalhos
                 ClockHourChanged?.Invoke();
             }
             RequiresSync = outOfSync;
+            if (!outOfSync && clockNoticePending)
+            {
+                clockNoticePending = false;
+                ClockCorrected?.Invoke();
+            }
             bool render = ShouldRender();
             var next = schedule?.NextEvent();
-            if (outOfSync) StopAlarmTimer();
+            if (outOfSync)
+            {
+                StopAlarmTimer();
+                MaybeCorrectClock(now);
+            }
             else if (!alarmTimer.Enabled) ScheduleAlarmTimer(now);
             if (render)
             {
@@ -446,7 +465,7 @@ namespace PainelAtalhos
         {
             string remaining = outOfSync || !next.HasValue ? "--:--:--" : FormatRemaining(TimeSpan.FromSeconds(
                 Math.Max(0, Math.Ceiling((next.Value.Time - now).TotalSeconds))));
-            string captionText = alert != null ? "Alarme tocando" : outOfSync ? "Sincronização obrigatória" :
+            string captionText = alert != null ? "Alarme tocando" : outOfSync ? "Ajustando o horário…" :
                 schedule == null ? "Próximo aviso" : !next.HasValue ? "Avisos concluídos" :
                 "Próximo aviso às " + next.Value.Time.ToString(next.Value.Reminder ? "HH:mm:ss" : "HH:mm",
                     CultureInfo.InvariantCulture);
@@ -462,7 +481,7 @@ namespace PainelAtalhos
                 caption.Text = captionText;
             }
             string nextText = alert != null ? "Alarme em reprodução" : outOfSync ?
-                "Sincronize o relógio para receber os avisos" : schedule == null ? "Próxima batida · —" :
+                "Corrigindo o horário automaticamente" : schedule == null ? "Próxima batida · —" :
                 !next.HasValue ? "Todos os avisos concluídos" :
                 (next.Value.Reminder ? "Lembrete · " : "Aviso · ") + PunchNames[next.Value.Index] + " · " +
                 next.Value.Time.ToString(next.Value.Reminder ? "HH:mm:ss" : "HH:mm", CultureInfo.InvariantCulture);
@@ -571,31 +590,30 @@ namespace PainelAtalhos
             catch (InvalidOperationException) { } // A janela foi fechada.
         }
 
-        public async void SyncWindows(Button syncWindows)
+        void MaybeCorrectClock(DateTime now)
         {
-            if (NtpClock.WillChangeWindowsZone && !Dialogs.Notice(HostForm(), "Alterar o fuso do Windows",
-                "A sincronização também ajustará o fuso do Windows para o horário de Brasília.", "Sincronizar"))
-                return;
-            syncWindows.Enabled = false;
+            if (correctingClock || networkClock == null ||
+                now - lastCorrectionAttempt < TimeSpan.FromMinutes(30)) return;
+            lastCorrectionAttempt = now;
+            CorrectWindowsClock();
+        }
+
+        async void CorrectWindowsClock()
+        {
+            correctingClock = true;
             try
             {
                 int result = await Task.Run(() => NtpClock.SyncWindowsAsAdministrator());
                 if (IsDisposed) return;
-                if (result != 0)
-                    Dialogs.Notice(HostForm(), "Sincronizar hora", result == 2 ? "O servidor de horário não respondeu." :
-                        "O Windows não conseguiu ajustar o relógio.");
+                if (result == 0) clockNoticePending = true;
                 Tick();
             }
-            catch (System.ComponentModel.Win32Exception error)
+            catch (Exception)
             {
-                if (!IsDisposed && error.NativeErrorCode != 1223)
-                    Dialogs.Notice(HostForm(), "Sincronizar hora", error.Message);
+                if (!IsDisposed)
+                    clockWarning.Text = "Não foi possível corrigir o horário automaticamente.";
             }
-            catch (Exception error)
-            {
-                if (!IsDisposed) Dialogs.Notice(HostForm(), "Sincronizar hora", error.Message);
-            }
-            finally { if (!IsDisposed) syncWindows.Enabled = true; }
+            finally { correctingClock = false; }
         }
 
         static bool IsReturn(int index) => index is 2 or 4 or 6;

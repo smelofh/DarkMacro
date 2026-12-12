@@ -417,7 +417,7 @@ namespace PainelAtalhos
         static string Decode(string value) { return value.Replace("%0A", "\n").Replace("%0D", "\r").Replace("%09", "\t").Replace("%25", "%"); }
     }
 
-    internal sealed record SavedNote(string Id, string Text, DateTime Updated, int Width = 0, int Height = 0);
+    internal sealed record SavedNote(string Id, string Text, DateTime Updated, int Width = 0, int Height = 0, string? Title = null);
 
     internal sealed record SettingsDocument(int Version, bool Active, string Attendant, List<Shortcut> Entries, List<SavedNote>? Notes = null);
 

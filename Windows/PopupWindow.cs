@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Drawing.Drawing2D;
 
 namespace PainelAtalhos;
@@ -18,6 +17,7 @@ internal class PopupWindow : Form
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = size;
         DoubleBuffered = true;
+        Opacity = 0;
         Native.StyleTitleBar(this);
     }
 
@@ -40,19 +40,53 @@ internal class PopupWindow : Form
         return footer;
     }
 
-    protected override void OnLoad(EventArgs e)
+    protected override void OnShown(EventArgs e)
     {
-        base.OnLoad(e);
-        if (!SystemInformation.IsMenuAnimationEnabled || SystemInformation.HighContrast) return;
-        Opacity = 0.84;
-        var elapsed = Stopwatch.StartNew();
-        var timer = new System.Windows.Forms.Timer { Interval = 15 };
+        base.OnShown(e);
+        Native.PaintWindowTree(Handle);
+        Opacity = 1;
+    }
+}
+
+internal sealed class NoticeToast : Form
+{
+    public NoticeToast(string message)
+    {
+        Text = "DarkMacro";
+        Font = Theme.Font(9);
+        BackColor = Theme.Card;
+        ForeColor = Theme.Text;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.Manual;
+        ClientSize = new Size(370, 58);
+        Opacity = 0;
+        var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.FromPoint(Cursor.Position).WorkingArea;
+        Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
+        var stripe = new Panel { BackColor = Theme.Accent, Width = 4, Dock = DockStyle.Left };
+        Controls.Add(stripe);
+        var label = Theme.Label(this, message, 20, 0, Width - 36, Height, Theme.Text);
+        label.TextAlign = ContentAlignment.MiddleLeft;
+        label.Dock = DockStyle.Fill;
+        Controls.SetChildIndex(label, 0);
+        var timer = new System.Windows.Forms.Timer { Interval = 50 };
+        int elapsed = 0;
         Disposed += (_, _) => timer.Dispose();
         timer.Tick += (_, _) => {
-            double progress = Math.Min(1, elapsed.Elapsed.TotalMilliseconds / 110);
-            Opacity = 1 - 0.16 * (1 - progress) * (1 - progress);
-            if (progress >= 1) timer.Stop();
+            elapsed += timer.Interval;
+            if (elapsed > 3400)
+            {
+                Opacity = Math.Max(0, 1 - (elapsed - 3400) / 400.0);
+                if (Opacity <= 0) { timer.Stop(); Close(); }
+            }
+            else Opacity = 1;
         };
         timer.Start();
+        Shown += (_, _) => Native.PaintWindowTree(Handle);
     }
+
+    protected override bool ShowWithoutActivation => true;
 }

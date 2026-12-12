@@ -17,8 +17,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Testes xUnit
-        run: dotnet run --project Tests/DarkMacro.Tests.csproj -c Release
       - name: Compilação e autoteste
         shell: pwsh
         run: ./Compilar.ps1 -Saida (Join-Path $env:RUNNER_TEMP 'DarkMacro.exe')

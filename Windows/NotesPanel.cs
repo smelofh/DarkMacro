@@ -1,17 +1,27 @@
 using System.Globalization;
+using System.IO;
 
 
 namespace PainelAtalhos;
 
 internal sealed class NotesPanel : Panel
 {
+    static bool ScrollDebug = true;
+    int drawCount;
+    static void SLog(string msg)
+    {
+        if (!ScrollDebug) return;
+        try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "darkmacro-scroll.log"), $"{Environment.TickCount64} {msg}\n"); } catch { }
+    }
     sealed class Note(SavedNote data)
     {
         public SavedNote Data = data;
         public float Hover;
         public string Text => Data.Text;
         public DateTime Updated => Data.Updated;
-        public string Title => Text.Split('\n', 2)[0].Trim() is { Length: > 0 } line ? line : "Nova nota";
+        internal static string DerivedTitle(string text) =>
+            text.Split('\n', 2)[0].Trim() is { Length: > 0 } line ? line : "Nova nota";
+        public string Title => !string.IsNullOrWhiteSpace(Data.Title) ? Data.Title.Trim() : DerivedTitle(Text);
         public override string ToString() => Title;
     }
 
@@ -20,11 +30,16 @@ internal sealed class NotesPanel : Panel
     readonly NoteScrollBar listScroll;
     readonly Label empty;
     readonly Dictionary<Note, Form> windows = new();
+    Panel? titleEditFrame;
+    ColorMessageEditor? titleEditBox;
+    Note? titleEditNote;
     readonly System.Windows.Forms.Timer hoverTimer = new() { Interval = 16 };
     readonly HashSet<Note> animating = new();
     Note? hovered;
     bool overTrash;
     bool loaded;
+    int wheelRemainder;
+    readonly System.Windows.Forms.Timer scrollSettle = new() { Interval = 140 };
 
     internal NotesPanel(SettingsStore store)
     {
@@ -33,7 +48,7 @@ internal sealed class NotesPanel : Panel
         Theme.Button(this, "+ Adicionar nota", 0, 0, 154, 40, () => {
             if (!LoadNotes()) return;
             var note = new Note(new SavedNote(Guid.NewGuid().ToString("N"), "", DateTime.Now));
-            if (Write(note, "", this)) Open(note);
+            if (Write(note, "", null, this)) Open(note);
         }, true);
         list = Theme.Add(this, new NoteList {
             DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 92, IntegralHeight = false,
@@ -42,11 +57,31 @@ internal sealed class NotesPanel : Panel
         }, 0, 56, 736, 458);
         listScroll = Theme.Add(this, new NoteScrollBar(
             () => (list.TopIndex, Math.Max(1, list.ClientSize.Height / list.ItemHeight), list.Items.Count),
-            offset => list.TopIndex = offset) { BackColor = Theme.Canvas }, 738, 56, 14, 458);
+            offset => { CommitTitleEdit(); SLog($"barscroll p={GetHashCode() & 0xffff:x4} -> {offset} (top={list.TopIndex})"); list.TopIndex = offset; list.HideScrollBar(); }) { BackColor = Theme.Canvas }, 738, 56, 14, 458);
         list.Paint += (_, _) => listScroll.Invalidate();
-        list.MouseWheel += (_, _) => {
+        list.MouseWheel += (_, e) => {
+            CommitTitleEdit();
+            scrollSettle.Stop();
+            scrollSettle.Start();
+            wheelRemainder += e.Delta;
+            int notches = wheelRemainder / 120;
+            wheelRemainder -= notches * 120;
+            if (notches != 0)
+            {
+                int page = Math.Max(1, list.ClientSize.Height / list.ItemHeight);
+                int maxTop = Math.Max(0, list.Items.Count - page);
+                int oldTop = list.TopIndex;
+                list.TopIndex = Math.Clamp(list.TopIndex - notches * 2, 0, maxTop);
+                list.HideScrollBar();
+                SLog($"wheel p={GetHashCode() & 0xffff:x4} d={e.Delta} n={notches} top {oldTop}->{list.TopIndex} draws={drawCount}");
+            }
             listScroll.Invalidate();
-            BeginInvoke(() => UpdateHover(list.PointToClient(MousePosition)));
+            UpdateHover(list.PointToClient(MousePosition));
+        };
+        scrollSettle.Tick += (_, _) => {
+            scrollSettle.Stop();
+            SLog("settle");
+            UpdateHover(list.PointToClient(MousePosition));
         };
         list.SelectedIndexChanged += (_, _) => listScroll.Invalidate();
         list.DrawItem += DrawCard;
@@ -66,13 +101,18 @@ internal sealed class NotesPanel : Panel
             }
             if (animating.Count == 0) hoverTimer.Stop();
         };
-        Disposed += (_, _) => hoverTimer.Dispose();
+        Disposed += (_, _) => { hoverTimer.Dispose(); scrollSettle.Dispose(); };
         list.MouseClick += (_, e) => {
             int index = list.IndexFromPoint(e.Location);
             if (e.Button != MouseButtons.Left || index < 0) return;
             var note = (Note)list.Items[index];
-            if (TrashBounds(list.GetItemRectangle(index)).Contains(e.Location)) Delete(note);
-            else Open(note);
+            var row = list.GetItemRectangle(index);
+            Action act = Rectangle.Inflate(PencilBounds(note, row),
+                list.LogicalToDeviceUnits(4), list.LogicalToDeviceUnits(4)).Contains(e.Location)
+                ? () => BeginTitleEdit(note) :
+                TrashBounds(row).Contains(e.Location) ? () => Delete(note) : () => Open(note);
+            CommitTitleEdit();
+            act();
         };
         list.KeyDown += (_, e) => {
             if (e.KeyCode is not (Keys.Enter or Keys.Delete) || list.SelectedItem is not Note note) return;
@@ -108,6 +148,23 @@ internal sealed class NotesPanel : Panel
         return new Rectangle(row.Right - D(44), row.Top + D(10), D(30), D(30));
     }
 
+    Rectangle TitleBounds(Note note, Rectangle row)
+    {
+        int D(int value) => list.LogicalToDeviceUnits(value);
+        var card = Rectangle.Inflate(row, -D(2), -D(4));
+        return new Rectangle(card.Left + D(28), card.Top + D(8), card.Width - D(188), D(30));
+    }
+
+    Rectangle PencilBounds(Note note, Rectangle row)
+    {
+        int D(int value) => list.LogicalToDeviceUnits(value);
+        var title = TitleBounds(note, row);
+        var size = TextRenderer.MeasureText(note.Title, Theme.Font(11, true), title.Size,
+            TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        int x = Math.Min(title.Left + size.Width + D(6), title.Right - D(34));
+        return new Rectangle(x, title.Top + D(2), D(26), D(26));
+    }
+
     void InvalidateNote(Note note)
     {
         int index = list.Items.IndexOf(note);
@@ -116,6 +173,7 @@ internal sealed class NotesPanel : Panel
 
     void UpdateHover(Point point)
     {
+        if (scrollSettle.Enabled) return;
         int index = list.ClientRectangle.Contains(point) ? list.IndexFromPoint(point) : -1;
         var next = index < 0 ? null : (Note)list.Items[index];
         bool trash = next != null && TrashBounds(list.GetItemRectangle(index)).Contains(point);
@@ -130,6 +188,7 @@ internal sealed class NotesPanel : Panel
 
     void Delete(Note note)
     {
+        if (titleEditNote == note) CancelTitleEdit();
         if (!Dialogs.Notice(FindForm(), "Apagar nota?", "A nota será removida do arquivo de dados.", "Apagar")) return;
         if (windows.TryGetValue(note, out var window))
         {
@@ -151,30 +210,104 @@ internal sealed class NotesPanel : Panel
         }
     }
 
+    Panel TitleEditor()
+    {
+        if (titleEditFrame != null) return titleEditFrame;
+        var frame = new TitleEditFrame { Visible = false, BackColor = Theme.Field };
+        var box = ColorMessageEditor.Create("Título da nota", singleLine: true, maxLength: 120);
+        box.Dock = DockStyle.None;
+        box.KeyDown += (_, e) => {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; CommitTitleEdit(); }
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; CancelTitleEdit(); }
+        };
+        box.LostFocus += (_, _) => CommitTitleEdit();
+        frame.Controls.Add(box);
+        Controls.Add(frame);
+        titleEditFrame = frame;
+        titleEditBox = box;
+        return frame;
+    }
+
+    void BeginTitleEdit(Note note)
+    {
+        int index = list.Items.IndexOf(note);
+        if (index < 0) return;
+        if (titleEditNote == note)
+        {
+            titleEditFrame?.BringToFront();
+            titleEditBox?.Focus();
+            titleEditBox?.SelectAll();
+            return;
+        }
+        CommitTitleEdit();
+        var frame = TitleEditor();
+        titleEditNote = note;
+        var bounds = TitleBounds(note, list.GetItemRectangle(index));
+        int D(int value) => list.LogicalToDeviceUnits(value);
+        frame.Bounds = new Rectangle(list.Left + bounds.X - D(3), list.Top + bounds.Y - D(3),
+            bounds.Width + D(6), bounds.Height + D(6));
+        titleEditBox!.Text = note.Title;
+        int lineHeight = titleEditBox.Lines.Count > 0 ? titleEditBox.Lines[0].Height : bounds.Height;
+        int boxHeight = Math.Min(bounds.Height, Math.Max(1, lineHeight));
+        titleEditBox.Bounds = new Rectangle(D(3), (frame.Height - boxHeight) / 2,
+            bounds.Width, boxHeight);
+        frame.Visible = true;
+        frame.BringToFront();
+        titleEditBox.Focus();
+        titleEditBox.SelectAll();
+    }
+
+    void CommitTitleEdit()
+    {
+        var note = titleEditNote;
+        var box = titleEditBox;
+        titleEditNote = null;
+        if (titleEditFrame != null) titleEditFrame.Visible = false;
+        if (note == null || box == null) return;
+        string? title = box.Text.Trim() is { Length: > 0 } text ? text : null;
+        if ((title ?? Note.DerivedTitle(note.Text)) == note.Title) { list.Invalidate(); return; }
+        if (Write(note, note.Text, title, list) && windows.TryGetValue(note, out var window))
+            window.Text = note.Title + " · DarkMacro";
+    }
+
+    void CancelTitleEdit()
+    {
+        titleEditNote = null;
+        if (titleEditFrame != null) titleEditFrame.Visible = false;
+    }
+
     void DrawCard(object? sender, DrawItemEventArgs e)
     {
         if (e.Index < 0 || e.Index >= list.Items.Count) return;
+        drawCount++;
+        SLog($"draw p={GetHashCode() & 0xffff:x4} idx={e.Index} top={list.TopIndex}");
         using var buffer = BufferedGraphicsManager.Current.Allocate(e.Graphics, e.Bounds);
         var graphics = buffer.Graphics;
         var note = (Note)list.Items[e.Index];
         int D(int value) => list.LogicalToDeviceUnits(value);
         var card = Rectangle.Inflate(e.Bounds, -D(2), -D(4));
-        bool selected = list.Focused && (e.State & DrawItemState.Focus) != 0;
         using var background = new SolidBrush(Theme.Canvas);
         graphics.FillRectangle(background, e.Bounds);
         Color Blend(Color from, Color to) => Color.FromArgb(
             (int)(from.R + (to.R - from.R) * note.Hover),
             (int)(from.G + (to.G - from.G) * note.Hover),
             (int)(from.B + (to.B - from.B) * note.Hover));
-        Theme.Rounded(graphics, card, D(10), Blend(selected ? Theme.Selected : Theme.Card,
-            selected ? Color.FromArgb(51, 44, 87) : Theme.Selected),
-            selected ? Theme.Accent : Blend(Theme.Border, Theme.Accent));
+        Theme.Rounded(graphics, card, D(10), Blend(Theme.Card, Theme.Selected),
+            Blend(Theme.Border, Theme.Accent));
         using var stripe = new SolidBrush(Theme.Accent);
         graphics.FillRectangle(stripe, card.Left + D(14), card.Top + D(15), D(3), card.Height - D(30));
         var flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsTranslateTransform;
         var title = new Rectangle(card.Left + D(28), card.Top + D(8), card.Width - D(188), D(30));
         TextRenderer.DrawText(graphics, note.Title, Theme.Font(11, true), title, Theme.Text, flags);
+        if (note == hovered)
+        {
+            var pencil = PencilBounds(note, e.Bounds);
+            Theme.Rounded(graphics, pencil, D(7), Theme.Selected, Theme.Selected);
+            TextRenderer.DrawText(graphics, "✎", Theme.Font(11), pencil, Theme.Accent,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsTranslateTransform);
+        }
         var date = new Rectangle(card.Right - D(150), title.Top, D(102), title.Height);
         TextRenderer.DrawText(graphics, note.Updated.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
             Theme.Font(9), date, Theme.Muted, flags | TextFormatFlags.Right);
@@ -201,11 +334,11 @@ internal sealed class NotesPanel : Panel
         buffer.Render(e.Graphics);
     }
 
-    bool Write(Note note, string text, Control owner)
+    bool Write(Note note, string text, string? title, Control owner)
     {
         try
         {
-            var updated = note.Data with { Text = text, Updated = DateTime.Now };
+            var updated = note.Data with { Text = text, Title = title, Updated = DateTime.Now };
             store.SaveNote(updated);
             note.Data = updated;
             list.BeginUpdate();
@@ -219,7 +352,7 @@ internal sealed class NotesPanel : Panel
                     list.Items.Insert(0, note);
                 }
                 if (selected != null) list.SelectedItem = selected;
-                if (first != null) list.TopIndex = list.Items.IndexOf(first);
+                if (first != null) { SLog($"writerestore -> {list.Items.IndexOf(first)}"); list.TopIndex = list.Items.IndexOf(first); list.HideScrollBar(); }
                 list.Invalidate();
                 listScroll.Invalidate();
             }
@@ -245,11 +378,16 @@ internal sealed class NotesPanel : Panel
             existing.Activate();
             return;
         }
+        Icon noteIcon;
+        using (var iconStream = typeof(NotesPanel).Assembly.GetManifestResourceStream("DarkSave.ico"))
+            noteIcon = iconStream != null ? new Icon(iconStream) : (Icon)SystemIcons.Information.Clone();
         var window = new PopupWindow(note.Title + " · DarkMacro", new Size(450, 300)) {
             FormBorderStyle = FormBorderStyle.Sizable, ShowInTaskbar = true, MaximizeBox = true, MinimizeBox = true,
             MinimumSize = new Size(260, 160), StartPosition = FormStartPosition.WindowsDefaultLocation,
-            BackColor = Theme.Card, Padding = new Padding(14), Icon = FindForm()?.Icon
+            BackColor = Theme.Card, Padding = new Padding(14), Icon = noteIcon
         };
+        window.FormClosed += (_, _) => noteIcon.Dispose();
+        SeparateTaskbar.ParaNota(window); // botão próprio na barra de tarefas
         window.Load += (_, _) => {
             if (note.Data.Width is <= 0 or > 32767 || note.Data.Height is <= 0 or > 32767) return;
             var area = Screen.FromControl(window).WorkingArea;
@@ -288,26 +426,35 @@ internal sealed class NotesPanel : Panel
         window.Controls.Add(scrollBar);
         editor.UpdateUI += (_, _) => scrollBar.Invalidate();
         editor.SizeChanged += (_, _) => scrollBar.Invalidate();
-        var timer = new System.Windows.Forms.Timer { Interval = 500 };
         bool Save()
         {
-            timer.Stop();
             if (note.Text == editor.Text) return true;
-            if (!Write(note, editor.Text, window)) return false;
+            if (!Write(note, editor.Text, note.Data.Title, window)) return false;
             window.Text = note.Title + " · DarkMacro";
             return true;
         }
-        editor.TextChanged += (_, _) => { timer.Stop(); timer.Start(); };
-        timer.Tick += (_, _) => Save();
+        editor.TextChanged += (_, _) => Save();
         window.FormClosing += (_, e) => { if (!Save()) e.Cancel = true; else SaveSize(); };
-        window.FormClosed += (_, _) => { windows.Remove(note); timer.Dispose(); };
+        window.FormClosed += (_, _) => windows.Remove(note);
         windows.Add(note, window);
         window.Show();
         editor.Focus();
     }
 
+    sealed class TitleEditFrame : Panel
+    {
+        public TitleEditFrame() { DoubleBuffered = true; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Theme.Rounded(e.Graphics, ClientRectangle, LogicalToDeviceUnits(7), Theme.Field, Theme.Accent);
+        }
+    }
+
     sealed class NoteList : ListBox
     {
+        public NoteList() { DoubleBuffered = true; }
+
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern bool ShowScrollBar(IntPtr window, int bar, bool show);
 
@@ -321,11 +468,23 @@ internal sealed class NotesPanel : Panel
             InvalidateRect(Handle, ref area, false);
         }
 
+        internal void HideScrollBar()
+        {
+            if (IsHandleCreated) ShowScrollBar(Handle, 1, false);
+        }
+
         protected override void WndProc(ref Message message)
         {
-            base.WndProc(ref message);
-            if (message.Msg is 0x0005 or 0x0180 or 0x0181 or 0x0182 or 0x0184)
+            if (message.Msg == 0x020A) // WM_MOUSEWHEEL: rolagem manual via TopIndex, sem o scroll nativo em pixels
+            {
+                int delta = (short)((long)message.WParam >> 16);
+                var pos = PointToClient(Cursor.Position);
+                OnMouseWheel(new MouseEventArgs(MouseButtons.None, 0, pos.X, pos.Y, delta));
                 ShowScrollBar(message.HWnd, 1, false);
+                return;
+            }
+            base.WndProc(ref message);
+            ShowScrollBar(message.HWnd, 1, false);
         }
     }
 

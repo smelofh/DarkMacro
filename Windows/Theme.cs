@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Windows.Forms;
 
 namespace PainelAtalhos
@@ -184,11 +185,22 @@ namespace PainelAtalhos
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var track = Rectangle.Inflate(ClientRectangle, -10, -10);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.DrawEllipse(TrackPen, track);
-            if (progress > 0f)
-                e.Graphics.DrawArc(ProgressPen, track, -90, progress * 360);
+            try
+            {
+                var track = Rectangle.Inflate(ClientRectangle, -10, -10);
+                if (track.Width < 12 || track.Height < 12) return;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                e.Graphics.DrawEllipse(TrackPen, track);
+                float sweep = progress * 360f;
+                if (progress > 0f && !float.IsNaN(sweep) && !float.IsInfinity(sweep) && sweep < 360f)
+                    e.Graphics.DrawArc(ProgressPen, track, -90f, sweep);
+                else if (progress >= 1f)
+                    e.Graphics.DrawEllipse(ProgressPen, track);
+            }
+            catch (Exception ex)
+            {
+                try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "darkmacro-ring.log"), $"{DateTime.Now:O} {ex}{Environment.NewLine}"); } catch { }
+            }
         }
     }
 

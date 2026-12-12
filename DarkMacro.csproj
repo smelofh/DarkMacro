@@ -10,7 +10,7 @@
     <AssemblyName>DarkMacro</AssemblyName>
     <RootNamespace>PainelAtalhos</RootNamespace>
     <ApplicationIcon>DarkMacro.ico</ApplicationIcon>
-    <Version>4.1.7</Version>
+    <Version>4.1.8</Version>
     <Product>DarkMacro</Product>
     <Company>Sergio Melo</Company>
     <Copyright>Sergio Melo</Copyright>
@@ -25,7 +25,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="Core\**\*.cs;Tests\**\*.cs" />
+    <Compile Remove="Core\**\*.cs;Tests\**\*.cs;TesteHarness\**\*.cs" />
     <PackageReference Include="NAudio" Version="3.3.0" />
     <ProjectReference Include="Core\DarkMacro.Core.csproj" />
     <PackageReference Include="Scintilla5.NET" Version="7.1.1" ExcludeAssets="build;buildTransitive" />

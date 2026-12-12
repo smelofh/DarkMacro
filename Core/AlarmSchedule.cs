@@ -225,6 +225,17 @@ namespace PainelAtalhos
             return times.ToArray();
         }
 
+        public TimeSpan Workload
+        {
+            get
+            {
+                var total = TimeSpan.Zero;
+                for (int i = 0; i < Punches.Length; i += 2)
+                    total += Punches[i + 1] - Punches[i];
+                return total;
+            }
+        }
+
         public DateTime AlertTime(int index)
         {
             return Punches[index].Add(index > 0 && index % 2 == 0 ? TimeSpan.FromSeconds(-75) : TimeSpan.FromMinutes(-5));
@@ -319,6 +330,9 @@ namespace PainelAtalhos
                 overnightRestart == null || overnightRestart.Value.Index != 0 ||
                 Parse(midnight, day.AddHours(3)).Punches[0] != day)
                 throw new Exception("Falha ao escolher o dia da jornada na janela de 12 horas.");
+            var workloadCheck = Parse("08:00 10:00 10:10 12:00 12:20 14:00 14:10 16:00", day);
+            if (workloadCheck.Workload != TimeSpan.FromHours(7) + TimeSpan.FromMinutes(20))
+                throw new Exception("Falha no cálculo da carga horária da jornada.");
             var longShift = Parse("08:00 10:00 10:10 12:00 13:00 14:00 14:10 16:20", day);
             var customShift = Parse("08:00 10:00 10:10 12:00 13:15 14:00 14:10 16:20", day);
             if (longShift.Punches[4] != day.AddHours(13) || customShift.AlertTime(4) != day.AddHours(13).AddMinutes(13).AddSeconds(45))

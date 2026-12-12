@@ -1,9 +1,18 @@
 namespace PainelAtalhos;
 
-internal sealed class NoteScrollBar(Func<(int Offset, int Page, int Total)> read, Action<int> scroll) : Control
+internal sealed class NoteScrollBar : Control
 {
+    readonly Func<(int Offset, int Page, int Total)> read;
+    readonly Action<int> scroll;
     int dragOffset;
     bool hover;
+
+    internal NoteScrollBar(Func<(int Offset, int Page, int Total)> read, Action<int> scroll)
+    {
+        this.read = read;
+        this.scroll = scroll;
+        DoubleBuffered = true;
+    }
 
     Rectangle Thumb()
     {
