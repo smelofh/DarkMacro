@@ -51,7 +51,7 @@ internal sealed class NotesPanel : Panel
             if (Write(note, "", null, this)) Open(note);
         }, true);
         list = Theme.Add(this, new NoteList {
-            DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 92, IntegralHeight = false,
+            DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 80, IntegralHeight = false,
             BorderStyle = BorderStyle.None, BackColor = Theme.Canvas, ForeColor = Theme.Text,
             AccessibleName = "Notas recentes"
         }, 0, 56, 736, 458);

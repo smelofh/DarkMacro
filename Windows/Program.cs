@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -16,6 +17,7 @@ namespace PainelAtalhos
             if (args.Length == 7 && args[0] == "--instalar") return Updates.Install(args);
             if (args.Length == 1 && args[0] == "--sincronizar-hora") return NtpClock.SyncWindows();
             if (args.Length == 2 && args[0] == "--verificar") return Verify(args[1]);
+            if (args.Length == 2 && args[0] == "--testar-nome") return TestAttendantName(args[1]);
             string folder = AppDomain.CurrentDomain.BaseDirectory;
             string id;
             using (var sha = SHA256.Create()) id = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(folder.ToUpperInvariant())))
@@ -35,12 +37,13 @@ namespace PainelAtalhos
                     ApplicationConfiguration.Initialize();
                     Environment.CurrentDirectory = folder;
                     var localFolder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    var (store, settings, notice) = Task.Run(() => {
-                        var settingsStore = new SettingsStore(folder, localFolder);
-                        var loaded = settingsStore.Load(out var message);
-                        SaveFileIcon.Register(localFolder);
-                        return (settingsStore, loaded, message);
-                    }).GetAwaiter().GetResult();
+                    // carga rápida e direta — Task.Run+GetResult só adicionava
+                    // latência de pool de threads sem ganho (a janela precisa
+                    // das configurações para ser criada)
+                    var store = new SettingsStore(folder, localFolder);
+                    var settings = store.Load(out var notice);
+                    // SaveFileIcon.Register (registro do Windows) roda em
+                    // segundo plano dentro da janela — não atrasa a abertura
                     using (var window = new PanelWindow(store, settings, notice, args.Contains("--bandeja"))) Application.Run(window);
                     return 0;
                 }
@@ -49,6 +52,108 @@ namespace PainelAtalhos
                     ReportError(error);
                     return 1;
                 }
+            }
+        }
+
+        /// <summary>Teste de ponta a ponta do nome do atendente: abre a janela
+        /// real, clica em Config, digita no campo "Seu nome" de verdade e
+        /// confere a saudação do menu, o arquivo .dmacro e o {seu_nome}.</summary>
+        static int TestAttendantName(string report)
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "DarkMacro-nome-" + Guid.NewGuid().ToString("N"));
+            string result;
+            try
+            {
+                var store = new SettingsStore(folder, folder);
+                var settings = new Settings(Settings.Defaults().Entries, false, "Sergio");
+                store.Save(settings);
+                using var window = new PanelWindow(store, settings, "", false);
+                window.Show();
+
+                // abre a aba Config pelo botão real do menu lateral
+                ThemeButton? configTab = null;
+                for (int i = 0; i < 40 && configTab == null; i++)
+                {
+                    Application.DoEvents();
+                    configTab = AllControls(window).OfType<ThemeButton>()
+                        .FirstOrDefault(b => b.Text == "Config");
+                    if (configTab == null) Thread.Sleep(25);
+                }
+                if (configTab == null) throw new InvalidOperationException("Botão Config não encontrado.");
+                configTab.PerformClick();
+
+                // campo real "Seu nome" do cartão Perfil
+                ColorMessageEditor? editor = null;
+                for (int i = 0; i < 60 && editor == null; i++)
+                {
+                    Application.DoEvents();
+                    editor = AllControls(window).OfType<ColorMessageEditor>()
+                        .FirstOrDefault(c => c.AccessibleName == "Seu nome");
+                    if (editor == null) Thread.Sleep(25);
+                }
+                if (editor == null) throw new InvalidOperationException("Campo \"Seu nome\" não encontrado.");
+
+                // digita no controle real: foco, seleciona tudo e envia teclas
+                window.Activate();
+                editor.Focus();
+                editor.SelectAll();
+                SendKeys.SendWait("Melo");
+                bool typed = editor.Text.Trim() == "Melo";
+                if (!typed)
+                {
+                    // fallback: modificação real do Scintilla — dispara
+                    // InsertCheck + SCN_MODIFIED → TextChanged como digitação
+                    editor.ReplaceSelection("Melo");
+                }
+
+                // espera o debounce (~500ms) + gravação assíncrono + saudação
+                var deadline = Environment.TickCount64 + 8000;
+                LinkLabel? greeting = null;
+                while (Environment.TickCount64 < deadline)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(30);
+                    // ", Melo" distingue a saudação do link "Sergio Melo" do autor
+                    greeting = AllControls(window).OfType<LinkLabel>()
+                        .FirstOrDefault(l => l.Text.Contains(", Melo"));
+                    if (greeting != null) break;
+                }
+                if (greeting == null)
+                    throw new InvalidOperationException("A saudação não acompanhou o nome digitado.");
+
+                // fecha pelo caminho real — ExitFromTray salva o nome de novo
+                window.Close();
+                var closeDeadline = Environment.TickCount64 + 8000;
+                while (!window.IsDisposed && Environment.TickCount64 < closeDeadline)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(30);
+                }
+
+                var loaded = store.Load(out var loadNotice);
+                if (loadNotice.Length != 0) throw new InvalidOperationException("Load: " + loadNotice);
+                if (loaded.Attendant != "Melo")
+                    throw new InvalidOperationException("Arquivo gravou attendant='" + loaded.Attendant + "'.");
+                var expanded = loaded.Entries[0].Expand("Maria Silva", 9, loaded.Attendant);
+                if (!expanded.Contains("Melo"))
+                    throw new InvalidOperationException("{seu_nome} não usou o nome novo: " + expanded);
+                result = "OK" + (typed ? " (digitação real via SendKeys)" : " (ReplaceSelection — SendKeys não chegou ao campo)");
+            }
+            catch (Exception error) { result = "FALHOU: " + error.Message; }
+            finally
+            {
+                try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch { }
+            }
+            File.WriteAllText(report, result + Environment.NewLine, Encoding.UTF8);
+            return result.StartsWith("OK") ? 0 : 1;
+        }
+
+        static IEnumerable<Control> AllControls(Control root)
+        {
+            foreach (Control child in root.Controls)
+            {
+                yield return child;
+                foreach (var inner in AllControls(child)) yield return inner;
             }
         }
 

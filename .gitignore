@@ -17,3 +17,6 @@ obj/
 /Teste-4.1.4/
 *.tmp
 TestResults/
+
+/publish_tmp/
+/testando/

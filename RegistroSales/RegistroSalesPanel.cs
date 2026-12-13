@@ -17,15 +17,20 @@ internal sealed class RegistroSalesPanel : UserControl
     readonly bool naJanela; // true = esta instância está dentro da janela destacada
 
     readonly Panel toolbar, stripHost, editorHost, historyHost, placeholder, statusBar;
+    readonly Panel editorCard;
     readonly PillStrip strip;
     readonly Label statusLabel, placeholderLabel;
     readonly FlatListBox historyList;
-    readonly Button btnHistorico, btnDestacar, btnVoltarJanela;
+    readonly Label emptyHist;
+    NoteScrollBar? histScroll;
+    readonly Button btnDescartar, btnHistorico, btnDestacar, btnVoltarJanela;
     readonly Button btnDataHistorico;
     readonly Dictionary<Atendimento, AtendimentoEditor> editors = new();
     readonly List<AtendimentoHistorico> filtrados = new();
     readonly System.Windows.Forms.Timer statusTimer;
     readonly IMessageFilter atalhosJanela;
+    readonly ToolTip pillToolTip = new() { AutomaticDelay = 400,
+        BackColor = Theme.Card, ForeColor = Theme.Text }; // balão no tema escuro
     bool mostrandoHistorico;
     DateTime dataHistorico = DateTime.Today;
     RegistroSalesWindow? janela;
@@ -37,7 +42,7 @@ internal sealed class RegistroSalesPanel : UserControl
         this.state.Storage ??= new RegistroStorage();
         storage = this.state.Storage;
         storage.Vincular(this.state);
-        storage.Carregar(this.state); // restaura atendimentos abertos e histórico
+        this.state.CarregarUmaVez(storage); // restaura uma única vez — aba e janela usam os mesmos objetos
         atalhosJanela = new AtalhosDaJanela(this);
         Application.AddMessageFilter(atalhosJanela);
 
@@ -47,39 +52,55 @@ internal sealed class RegistroSalesPanel : UserControl
 
         // ---------- barra de ferramentas (topo) ----------
         // sem cartão cinza: a barra some no fundo da aba, só os botões aparecem
-        toolbar = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Theme.Canvas, Padding = new Padding(12, 8, 12, 8) };
+        toolbar = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Theme.Canvas, Padding = Padding.Empty };
 
-        Theme.Button(toolbar, "+ Novo atendimento", 26, 11, 140, 30, Novo);
-        Theme.Button(toolbar, "Copiar", 172, 11, 96, 30, CopiarAtivo, primary: true);
-        Theme.Button(toolbar, "Finalizar", 274, 11, 96, 30, FinalizarAtivo);
-        Theme.Button(toolbar, "Descartar", 376, 11, 96, 30, DescartarAtivo);
-        btnHistorico = Theme.Button(toolbar, "Histórico", 478, 11, 96, 30, AlternarHistorico);
-        btnDestacar = Theme.Button(toolbar, "Destacar", 580, 11, 96, 30, Destacar);
+        // grupos de ação: "+ Novo" à esquerda; Copiar (principal) + Copiar
+        // todos + Finalizar juntos; Descartar/Histórico/Destacar à direita
+        // (posição calculada em LayoutToolbar — borda direita = borda do cartão)
+        // x=0: o 1º pixel dos botões alinha com o 1º pixel do título/cartão
+        Theme.Button(toolbar, "+ Novo atendimento", 0, 11, 140, 30, Novo);
+        Theme.Button(toolbar, "Copiar", 146, 11, 84, 30, CopiarAtivo, primary: true);
+        Theme.Button(toolbar, "Copiar todos", 236, 11, 100, 30, CopiarTodos);
+        Theme.Button(toolbar, "Finalizar", 342, 11, 88, 30, FinalizarAtivo);
+        btnDescartar = Theme.Button(toolbar, "Descartar", 0, 11, 88, 30, DescartarAtivo);
+        btnHistorico = Theme.Button(toolbar, "Histórico", 0, 11, 88, 30, AlternarHistorico);
+        btnDestacar = Theme.Button(toolbar, "Destacar", 0, 11, 84, 30, Destacar);
         if (naJanela) btnDestacar.Visible = false; // dentro da janela não há para onde destacar
+        LayoutToolbar();
+        toolbar.Resize += (_, _) => LayoutToolbar();
+
+        void LayoutToolbar()
+        {
+            int right = toolbar.Width; // borda direita do cartão do formulário
+            if (btnDestacar.Visible) { btnDestacar.Left = right - btnDestacar.Width; right -= btnDestacar.Width + 8; }
+            btnHistorico.Left = right - btnHistorico.Width; right -= btnHistorico.Width + 8;
+            btnDescartar.Left = right - btnDescartar.Width;
+        }
 
         // ---------- faixa de sub-abas ----------
-        // duas fileiras: atalhos em amarelo EM CIMA, sub-abas (pills) embaixo
-        stripHost = new Panel { Dock = DockStyle.Top, Height = 62, BackColor = Theme.Canvas };
+        // só as pills — os atalhos ficam uma única vez, discretos, no rodapé
+        stripHost = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Canvas };
         strip = new PillStrip { Dock = DockStyle.Fill };
         stripHost.Controls.Add(strip);
-        var atalhos = Theme.Label(stripHost,
-            "Ctrl+Enter copia   ·   Ctrl+Q novo   ·   Ctrl+W finaliza e copia   ·   Ctrl+1..9 troca de atendimento",
-            0, 0, 10, 20, Color.FromArgb(255, 205, 80), 9, true);
-        atalhos.Dock = DockStyle.Top;
-        atalhos.AutoSize = false;
-        atalhos.TextAlign = ContentAlignment.MiddleRight;
-        atalhos.Padding = new Padding(0, 0, 26, 0); // alinha a ponta com as box de texto
 
-        // ---------- conteúdo: editor ativo ----------
-        editorHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas, Padding = new Padding(10, 6, 10, 6) };
+        // ---------- conteúdo: editor ativo dentro de um cartão ----------
+        // margem 0 = bordas do cartão alinhadas ao título e à borda direita
+        editorHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas, Padding = Padding.Empty };
+        editorCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(12, 8, 12, 8) };
+        editorHost.Controls.Add(editorCard);
 
         // ---------- histórico ----------
-        historyHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas, Padding = new Padding(10, 6, 10, 6), Visible = false };
+        historyHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas, Padding = Padding.Empty, Visible = false };
 
         var histBottom = new Panel { Dock = DockStyle.Bottom, Height = 44, BackColor = Theme.Canvas };
-        Theme.Button(histBottom, "Copiar", 16, 4, 100, 32, CopiarHistoricoSelecionado);
-        Theme.Button(histBottom, "Reabrir", 124, 4, 100, 32, ReabrirSelecionado);
-        btnDataHistorico = Theme.Button(histBottom, "", 550, 4, 180, 32, AbrirCalendario);
+        Theme.Button(histBottom, "Copiar", 0, 4, 100, 32, CopiarHistoricoSelecionado);
+        Theme.Button(histBottom, "Reabrir", 108, 4, 100, 32, ReabrirSelecionado);
+        // "Data:" grudado na borda direita em qualquer largura (aba ou janela)
+        var dataWrap = new Panel { Dock = DockStyle.Right, Width = 196, BackColor = Theme.Canvas };
+        histBottom.Controls.Add(dataWrap);
+        btnDataHistorico = Theme.Button(dataWrap, "", 0, 0, 0, 0, AbrirCalendario);
+        btnDataHistorico.Dock = DockStyle.Fill;
+        btnDataHistorico.Margin = new Padding(0, 4, 0, 4);
         AtualizarBotaoData();
 
         // lista + scrollbar moderna (NoteScrollBar, mesmo estilo das Notas)
@@ -91,7 +112,24 @@ internal sealed class RegistroSalesPanel : UserControl
             SelectionMode = SelectionMode.MultiExtended
         };
         historyList.Scrolled += HideHistoryScrollBar;
+        // placeholder de lista vazia — adicionado ANTES da lista (fica atrás
+        // no docking); visível só quando não há registros no dia
+        emptyHist = Theme.Label(listArea, "Nenhum registro neste dia.", 0, 0, 10, 24, Theme.Muted, 10);
+        emptyHist.Dock = DockStyle.Fill;
+        emptyHist.TextAlign = ContentAlignment.MiddleCenter;
+        emptyHist.Visible = false;
+        listArea.Controls.Add(emptyHist);
         listArea.Controls.Add(historyList);
+        // barra de rolagem no tema (mesma NoteScrollBar das Notas): sem ela
+        // o histórico só rolava pela roda do mouse, sem indicador visual
+        histScroll = new NoteScrollBar(
+            () => (historyList.TopIndex,
+                Math.Max(1, historyList.ClientSize.Height / Math.Max(1, historyList.ItemHeight)),
+                historyList.Items.Count),
+            offset => { historyList.TopIndex = offset; HideHistoryScrollBar(); })
+        { Dock = DockStyle.Right, Width = 14, BackColor = Theme.Canvas };
+        listArea.Controls.Add(histScroll);
+        historyList.Resize += (_, _) => histScroll.Invalidate();
         // roda do mouse rola a lista mesmo sem foco (filtro global)
         Application.AddMessageFilter(new FiltroRodaLista(historyList));
         // clique só seleciona — quem reabre é o botão "Reabrir" (ou duplo clique/Enter)
@@ -107,13 +145,34 @@ internal sealed class RegistroSalesPanel : UserControl
         placeholder = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas, Visible = false };
         placeholderLabel = Theme.Label(placeholder, "Registro Sales está em janela separada.", 0, 0, 10, 24, Theme.Text, 11, true);
         placeholderLabel.AutoSize = false;
+        placeholderLabel.AutoEllipsis = true;
         btnVoltarJanela = Theme.Button(placeholder, "Trazer de volta", 0, 0, 150, 36, TrazerDeVolta, primary: true);
 
         // ---------- barra de status ----------
-        statusBar = new Panel { Dock = DockStyle.Bottom, Height = 28, BackColor = Theme.Canvas, Padding = new Padding(26, 0, 26, 0) };
+        // atalhos: amarelo em negrito, uma única vez, alinhados à margem do cartão
+        statusBar = new Panel { Dock = DockStyle.Bottom, Height = 28, BackColor = Theme.Canvas, Padding = Padding.Empty };
         statusLabel = Theme.Label(statusBar, "", 0, 0, 10, 28, Theme.Muted, 9);
-        statusLabel.AutoSize = false; statusLabel.Dock = DockStyle.Fill;
+        statusLabel.AutoSize = false; statusLabel.AutoEllipsis = true; statusLabel.Dock = DockStyle.Fill;
         statusBar.Controls.Add(statusLabel);
+        if (naJanela)
+        {
+            // "Sempre visível" mora no rodapé à direita — a barra de título
+            // nativa da janela destacada não tem espaço para a chave
+            var sempre = new Panel { Dock = DockStyle.Right, Width = 140, BackColor = Theme.Canvas };
+            var switchSempre = new MacroSwitch("Sempre visível") { Bounds = new Rectangle(10, 2, 39, 24) };
+            var rotuloSempre = Theme.Label(sempre, "Sempre visível", 54, 0, 82, 28, Theme.Muted, 9);
+            switchSempre.SetActive(this.state.AlwaysOnTop);
+            switchSempre.Click += (_, _) =>
+            {
+                this.state.AlwaysOnTop = !this.state.AlwaysOnTop;
+                switchSempre.SetActive(this.state.AlwaysOnTop);
+                if (FindForm() is Form f) f.TopMost = this.state.AlwaysOnTop;
+                storage.PedirSalvamento();
+            };
+            sempre.Controls.Add(switchSempre);
+            sempre.Controls.Add(rotuloSempre);
+            statusBar.Controls.Add(sempre);
+        }
 
         // notificações da barra de status somem sozinhas depois de 2 s
         statusTimer = new System.Windows.Forms.Timer { Interval = 2000 };
@@ -153,6 +212,25 @@ internal sealed class RegistroSalesPanel : UserControl
 
     void RebuildEditors()
     {
+        // suspende o layout dos containers durante a sincronização — evita
+        // a "piscada" ao fechar uma sub-aba (item: não recriar tudo)
+        editorHost.SuspendLayout();
+        editorCard.SuspendLayout();
+        strip.SuspendLayout();
+        try
+        {
+            RebuildEditorsCore();
+        }
+        finally
+        {
+            editorCard.ResumeLayout(true);
+            editorHost.ResumeLayout(true);
+            strip.ResumeLayout(true);
+        }
+    }
+
+    void RebuildEditorsCore()
+    {
         // remove editores de atendimentos que saíram da lista
         foreach (var kv in editors.Where(kv => !state.Open.Contains(kv.Key)).ToList())
         {
@@ -168,7 +246,7 @@ internal sealed class RegistroSalesPanel : UserControl
             // (aba ↔ janela) espelhar a digitação sem rebuild por tecla
             editor.Edited += () => { storage.PedirSalvamento(); if (state.Detached) state.Notify(); RefreshChrome(); };
             editors[item] = editor;
-            editorHost.Controls.Add(editor);
+            editorCard.Controls.Add(editor);
             editor.Dock = DockStyle.Fill;
         }
         // mostra só o ativo
@@ -179,36 +257,37 @@ internal sealed class RegistroSalesPanel : UserControl
             editor.Visible = !mostrandoHistorico && i == state.ActiveIndex;
             i++;
         }
-        // faixa de sub-abas — SÓ reconstrói quando a quantidade de casos
-        // muda. Clear()+reAdd zerava o scrollX (Arrange com conteúdo vazio
-        // clampeava para 0), então cada clique numa pill voltava a faixa
-        // ao início. Textos/seleção são atualizados no RepaintTabs.
-        if (strip.Items.Count != state.Open.Count)
+        // faixa de sub-abas — sincronização CIRÚRGICA: remove só a pill do
+        // atendimento que saiu e adiciona as novas no fim (Open só cresce
+        // no fim). Antes limpava tudo → a tela "piscava" a cada ×.
+        // Tag = Atendimento permite achar a pill certa sem depender do índice.
+        foreach (Control c in strip.Items.Cast<Control>().ToList())
+            if (c.Tag is Atendimento saida && !state.Open.Contains(saida)) c.Dispose();
+        foreach (var item in state.Open)
         {
-            int scrollAntes = strip.GetScroll(); // preserva a rolagem entre rebuilds
-            foreach (Control c in strip.Items) c.Dispose();
-            strip.Items.Clear();
-            int t = 0;
-            foreach (var item in state.Open)
+            if (strip.Items.Cast<Control>().Any(c => ReferenceEquals(c.Tag, item))) continue;
+            string titulo = TituloPill(item, state.Open.IndexOf(item));
+            // largura limitada: muitas sub-abas continuam alinhadas (texto corta com …);
+            // +46 reserva espaço do pontinho de estado e do "×"
+            int w = Math.Clamp(TextRenderer.MeasureText(titulo, Theme.Font(9)).Width + 46, 78, 118);
+            var alvo = item;
+            var tab = new SubTabButton
             {
-                int index = t;
-                string titulo = item.Title.Length > 0 ? item.Title : $"Novo {t + 1}";
-                if (item.Copied) titulo = "✓ " + titulo;
-                if (state.TemCasoDuplicado(item)) titulo += " ⚠";
-                // largura limitada: muitas sub-abas continuam alinhadas (texto corta com …)
-                int w = Math.Clamp(TextRenderer.MeasureText(titulo, Theme.Font(9)).Width + 30, 64, 104);
-                var tab = new SubTabButton { Text = titulo, Width = w, Height = 30, Margin = new Padding(0, 8, 4, 8) };
-                tab.Click += delegate {
-                    state.ActiveIndex = index;
-                    mostrandoHistorico = false;
-                    RefreshAll();
-                    strip.ScrollToIndex(index);
-                    FocarAtivo();
-                };
-                strip.Items.Add(tab);
-                t++;
-            }
-            strip.SetScroll(scrollAntes);
+                Text = titulo, Width = w, Height = 30,
+                Margin = new Padding(0, 8, 4, 8), ShowClose = true, Tag = item
+            };
+            tab.CloseRequested += () => Descartar(alvo); // "×" descarta ESTA sub-aba
+            // índice resolvido NA HORA do clique — posições mudam após remover pills
+            tab.Click += delegate {
+                int idx = state.Open.IndexOf(alvo);
+                if (idx < 0) return;
+                state.ActiveIndex = idx;
+                mostrandoHistorico = false;
+                RefreshAll();
+                strip.ScrollToIndex(idx);
+                FocarAtivo();
+            };
+            strip.Items.Add(tab);
         }
     }
 
@@ -238,7 +317,7 @@ internal sealed class RegistroSalesPanel : UserControl
         CentralizarPlaceholder();
     }
 
-    const string MensagemPadrao = "Pronto — Ctrl+Enter copia · Ctrl+Q novo · Ctrl+W finaliza e copia.";
+    const string MensagemPadrao = "Ctrl+Enter copia · Ctrl+Q novo · Ctrl+W finaliza e copia · Ctrl+1..9 troca de atendimento";
     string ultimaMensagem = MensagemPadrao;
 
     void SetStatus(string texto)
@@ -260,9 +339,60 @@ internal sealed class RegistroSalesPanel : UserControl
             if (state.TemCasoDuplicado(ativo))
                 aviso = $"⚠ Pedido “{ativo.Caso.Trim()}” duplicado em outro atendimento.  ";
         }
+        // dica de estado: atalhos em amarelo/negrito; mensagens temporárias em cinza
+        bool dica = aviso.Length == 0 && ultimaMensagem == MensagemPadrao;
+        statusLabel.ForeColor = dica ? Theme.Shortcut : Theme.Muted;
+        statusLabel.Font = dica ? Theme.Font(9, true) : Theme.Font(9);
         statusLabel.Text = aviso + ultimaMensagem;
         // repinta os títulos das sub-abas (✓ / ⚠ / nome do caso)
         RepaintTabs();
+    }
+
+    /// <summary>Texto da sub-aba: nome do entregador; sem nome, o N° do pedido;
+    /// sem os dois, "Novo N". Mesmo entregador em outro atendimento aberto
+    /// desambigua: "Pedro · #4234" (4 últimos dígitos do pedido) ou
+    /// "Pedro (2)" quando não há número. ✓ = já copiado,
+    /// ⚠ = N° do pedido duplicado.</summary>
+    string TituloPill(Atendimento item, int index)
+    {
+        string nome = item.Entregador.Trim(), pedido = item.Caso.Trim();
+        string titulo = nome.Length > 0 ? nome
+            : pedido.Length > 0 ? pedido
+            : $"Novo {index + 1}";
+        if (nome.Length > 0)
+        {
+            var iguais = state.Open.Where(o => o.Entregador.Trim() == nome).ToList();
+            if (iguais.Count > 1)
+            {
+                int pos = iguais.IndexOf(item) + 1;
+                // 4 últimos dígitos do pedido; sem dígitos finais, os 4 últimos caracteres
+                string digitos = new string(pedido.Reverse().TakeWhile(char.IsDigit).Reverse().ToArray());
+                string final = digitos.Length > 0 ? digitos
+                    : pedido.Length > 4 ? pedido[^4..] : pedido;
+                if (final.Length > 0) titulo += " · #" + final;
+                else if (pos > 1) titulo += $" ({pos})";
+            }
+        }
+        if (item.Copied) titulo = "✓ " + titulo;
+        if (state.TemCasoDuplicado(item)) titulo += " ⚠";
+        return titulo;
+    }
+
+    /// <summary>Dica da sub-aba (tooltip): nome completo + N° do pedido.</summary>
+    string DicaPill(Atendimento item, int index)
+    {
+        string nome = item.Entregador.Trim(), pedido = item.Caso.Trim();
+        if (nome.Length == 0 && pedido.Length == 0) return $"Novo {index + 1}";
+        return nome.Length > 0 && pedido.Length > 0 ? $"{nome} · pedido {pedido}"
+            : nome.Length > 0 ? nome : pedido;
+    }
+
+    /// <summary>O texto da pill está sendo truncado ("…")? Reserva ~46px
+    /// para o pontinho de estado e o "×" além da margem do texto.</summary>
+    static bool PillCortada(Control pill, string texto)
+    {
+        int reserva = pill is SubTabButton st && st.ShowClose ? 46 : 26;
+        return TextRenderer.MeasureText(texto, Theme.Font(9)).Width > pill.Width - reserva;
     }
 
     void RepaintTabs()
@@ -272,14 +402,25 @@ internal sealed class RegistroSalesPanel : UserControl
         {
             if (i >= state.Open.Count) break;
             var item = state.Open[i];
-            string titulo = item.Title.Length > 0 ? item.Title : $"Novo {i + 1}";
-            if (item.Copied) titulo = "✓ " + titulo;
-            if (state.TemCasoDuplicado(item)) titulo += " ⚠";
-            c.Text = titulo;
-            c.Width = Math.Clamp(TextRenderer.MeasureText(titulo, Theme.Font(9)).Width + 30, 64, 104);
-            if (c is SubTabButton pill) pill.MarkSelected(!mostrandoHistorico && i == state.ActiveIndex);
+            c.Text = TituloPill(item, i);
+            c.Width = Math.Clamp(TextRenderer.MeasureText(c.Text, Theme.Font(9)).Width + 46, 78, 118);
+            // tooltip escuro SÓ quando o texto está cortado com "…" —
+            // repetir "Novo 3" num balão branco destoa do tema
+            pillToolTip.SetToolTip(c, PillCortada(c, c.Text) ? DicaPill(item, i) : "");
+            if (c is SubTabButton pill)
+            {
+                pill.MarkSelected(!mostrandoHistorico && i == state.ActiveIndex);
+                // ponto de estado: roxo = copiado; âmbar = incompleto (falta campo)
+                pill.DotColor = item.Copied ? Theme.Accent
+                    : !item.IsEmpty && RegistroFormatter.CamposVazios(item).Length > 0
+                        ? Color.FromArgb(255, 205, 80)
+                        : Color.Empty;
+            }
             i++;
         }
+        strip.Reflow(); // largura/texto mudou → realinha as pills sem sobrepor
+        // aba ativa sempre visível (relevante com muitas sub-abas)
+        if (state.Open.Count > 0) strip.ScrollToIndex(Math.Clamp(state.ActiveIndex, 0, state.Open.Count - 1));
     }
 
     void CentralizarPlaceholder()
@@ -318,6 +459,21 @@ internal sealed class RegistroSalesPanel : UserControl
         if (vazios.Length > 0) msg += " — vazio: " + string.Join(", ", vazios);
         SetStatus(msg);
         storage.PedirSalvamento();
+        state.Notify(); // espelha o ✓ na outra superfície na hora
+        RefreshChrome();
+    }
+
+    /// <summary>Copiar TODOS os atendimentos abertos de uma vez, separados por
+    /// linha em branco. Atendimentos totalmente vazios são ignorados.</summary>
+    void CopiarTodos()
+    {
+        var itens = state.Open.Where(a => !a.IsEmpty).ToList();
+        if (itens.Count == 0) { SetStatus("Nenhum atendimento preenchido para copiar."); return; }
+        CopiarTexto(string.Join("\n\n", itens.Select(RegistroFormatter.Format)));
+        foreach (var a in itens) a.Copied = true;
+        SetStatus($"Copiados {itens.Count} atendimento{(itens.Count == 1 ? "" : "s")} às {DateTime.Now:HH:mm}");
+        storage.PedirSalvamento();
+        state.Notify();
         RefreshChrome();
     }
 
@@ -344,7 +500,13 @@ internal sealed class RegistroSalesPanel : UserControl
     void DescartarAtivo()
     {
         var item = Atual();
-        if (item == null) return;
+        if (item != null) Descartar(item);
+    }
+
+    /// <summary>Descarta um atendimento qualquer (ativo ou pelo "×" da pill),
+    /// com confirmação quando há texto digitado.</summary>
+    void Descartar(Atendimento item)
+    {
         if (!item.IsEmpty)
         {
             // confirmação só quando há texto digitado
@@ -356,9 +518,13 @@ internal sealed class RegistroSalesPanel : UserControl
         SetStatus("Atendimento descartado.");
     }
 
-    /// <summary>Remove o atendimento; sempre mantém pelo menos um aberto.</summary>
+    /// <summary>Remove o atendimento; sempre mantém pelo menos um aberto.
+    /// Fechar o ativo devolve a fila ao primeiro; fechar outro pelo "×"
+    /// preserva a sub-aba que estava selecionada.</summary>
     void FecharAtendimento(Atendimento item)
     {
+        int idx = state.Open.IndexOf(item);
+        bool eraAtivo = idx >= 0 && idx == state.ActiveIndex;
         state.Open.Remove(item);
         if (editors.TryGetValue(item, out var editor)) { editor.Dispose(); editors.Remove(item); }
         if (state.Open.Count == 0)
@@ -366,7 +532,12 @@ internal sealed class RegistroSalesPanel : UserControl
             state.Open.Add(new Atendimento { Id = RegistroStorage.NovoId() });
             state.ActiveIndex = 0;
         }
-        else state.ActiveIndex = 0; // após encerrar, a fila volta ao primeiro atendimento
+        else if (eraAtivo) state.ActiveIndex = 0; // após encerrar o ativo, a fila volta ao primeiro
+        else
+        {
+            if (idx >= 0 && idx < state.ActiveIndex) state.ActiveIndex--;
+            state.ActiveIndex = Math.Clamp(state.ActiveIndex, 0, state.Open.Count - 1);
+        }
         storage.PedirSalvamento();
         state.Notify();
         strip.ScrollToIndex(state.ActiveIndex); // o caso que assumiu o lugar fica visível
@@ -402,7 +573,8 @@ internal sealed class RegistroSalesPanel : UserControl
         {
             grid.Controls.Clear();
             title.Text = month.ToString("MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("pt-BR"));
-            string[] week = ["S", "T", "Q", "Q", "S", "S", "D"];
+            // semana começando na segunda — siglas cabem nos 34px da célula
+            string[] week = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
             for (int col = 0; col < 7; col++)
                 Theme.Label(grid, week[col], 4 + col * 38, 2, 34, 22, Theme.Muted, 8, true).TextAlign = ContentAlignment.MiddleCenter;
             int offset = ((int)month.DayOfWeek + 6) % 7;
@@ -448,12 +620,16 @@ internal sealed class RegistroSalesPanel : UserControl
         foreach (var h in filtrados) historyList.Items.Add(h.Resumo);
         historyList.EndUpdate();
         HideHistoryScrollBar();
+        // lista vazia → esconde a ListBox para o placeholder Fill ocupar o espaço
+        emptyHist.Visible = filtrados.Count == 0;
+        historyList.Visible = filtrados.Count > 0;
     }
 
     void HideHistoryScrollBar()
     {
         if (!historyList.IsDisposed && historyList.IsHandleCreated)
             historyList.HideNativeScrollBar();
+        histScroll?.Invalidate();
     }
 
     AtendimentoHistorico? HistoricoSelecionado() =>
@@ -473,6 +649,11 @@ internal sealed class RegistroSalesPanel : UserControl
         var items = historyList.SelectedIndices.Cast<int>().Where(i => i >= 0 && i < filtrados.Count)
             .Select(i => filtrados[i]).ToArray();
         if (items.Length == 0) { SetStatus("Selecione um atendimento do histórico para apagar."); return; }
+        // confirmação: apaga do JSON e reescreve o TXT diário — irreversível
+        if (!Dialogs.Notice(FindForm(), "Apagar do histórico?",
+            "Os registros selecionados serão removidos do histórico e do arquivo diário.",
+            items.Length == 1 ? "Apagar" : $"Apagar {items.Length}"))
+            return;
         try
         {
             storage.ExcluirHistoricos(items);
@@ -482,7 +663,7 @@ internal sealed class RegistroSalesPanel : UserControl
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Dialogs.Notice(FindForm(), "Não foi possível apagar o atendimento", error.Message);
+            Dialogs.Notice(FindForm(), "Não foi possível apagar", error.Message);
         }
     }
 
@@ -531,12 +712,15 @@ internal sealed class RegistroSalesPanel : UserControl
     /// <summary>
     /// Atalhos do Registro Sales — ProcessCmdKey pega as teclas de QUALQUER
     /// campo dentro do painel (só vale com o foco aqui dentro, nunca global).
-    /// Ctrl+A/C/V/X/Z e Tab/Shift+Tab não são interceptados.
+    /// Ctrl+A/C/V/X/Z e Tab/Shift+Tab não são interceptados — e Delete
+    /// TAMBÉM não: apagá-lo aqui impedia o Scintilla de receber a tecla
+    /// (Delete dentro dos campos disparava "Descartar atendimento").
+    /// O Delete como atalho fica só no IMessageFilter, que já isenta
+    /// campos de texto.
     /// </summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (ExecutarAtalho(keyData)) return true;
-        if (keyData == Keys.Delete) { DescartarAtivo(); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
@@ -579,7 +763,9 @@ internal sealed class RegistroSalesPanel : UserControl
             if (key == Keys.Delete && Control.ModifierKeys == Keys.None)
             {
                 var focused = Control.FromChildHandle(msg.HWnd);
-                if (focused is ColorMessageEditor) return false;
+                // dentro de QUALQUER campo de texto o Delete apaga caractere —
+                // nunca descarta atendimento nem mexe no histórico
+                if (focused is ColorMessageEditor or TextBoxBase) return false;
                 if (painel.mostrandoHistorico) painel.ExcluirHistoricoSelecionado();
                 else painel.DescartarAtivo();
                 return true;
@@ -615,6 +801,7 @@ internal sealed class RegistroSalesPanel : UserControl
         if (disposing)
         {
             Application.RemoveMessageFilter(atalhosJanela);
+            pillToolTip.Dispose();
             storage.SalvarAgora(); // garante gravação ao destruir o painel
             foreach (var ed in editors.Values) ed.Dispose();
             editors.Clear();

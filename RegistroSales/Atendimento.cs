@@ -33,5 +33,6 @@ internal sealed class AtendimentoHistorico
     public string Motivo { get; set; } = "";
     public string Acao { get; set; } = "";
 
-    public string Resumo => $"{FinishedAt:dd/MM HH:mm} — {(string.IsNullOrWhiteSpace(Caso) ? "(sem pedido)" : Caso.Trim())} — {(string.IsNullOrWhiteSpace(Entregador) ? "(sem nome)" : Entregador.Trim())}";
+    // sem horário gravado (registros antigos) mostra só a data — nunca "00:00"
+    public string Resumo => $"{(FinishedAt.TimeOfDay == TimeSpan.Zero ? FinishedAt.ToString("dd/MM") : FinishedAt.ToString("dd/MM HH:mm"))} — {(string.IsNullOrWhiteSpace(Caso) ? "(sem pedido)" : Caso.Trim())} — {(string.IsNullOrWhiteSpace(Entregador) ? "(sem nome)" : Entregador.Trim())}";
 }

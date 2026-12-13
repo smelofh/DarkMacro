@@ -14,6 +14,8 @@ namespace PainelAtalhos
     {
         readonly Label feedback;
         readonly Label[] punches = new Label[8];
+        readonly Label[] punchNames = new Label[8];
+        readonly Label[] punchIn = new Label[8];
         readonly Label shiftSummary;
         readonly Button changeShift;
         readonly Control inputRow;
@@ -34,13 +36,14 @@ namespace PainelAtalhos
         TimeSpan nextSync;
         DateTime UtcReference { get { return networkClock == null ? DateTime.UtcNow : networkClock.UtcTime; } }
         internal DateTime AlarmNow { get { return NtpClock.BrasiliaTime(UtcReference); } }
+        // cinza apagado dos horários já cumpridos (quase não se distinguia de Muted)
+        static readonly Color Passed = Color.FromArgb(104, 112, 128);
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1 };
         readonly System.Windows.Forms.Timer alarmTimer = new System.Windows.Forms.Timer { Interval = 250 };
         readonly System.Windows.Forms.Timer ringTimer = new System.Windows.Forms.Timer { Interval = 33 };
         AlarmSchedule? schedule;
         readonly string[] punchLabels = new string[8];
         readonly int[] milestoneStates = new int[8];
-        int punchMask = -1;
         Form? alert;
         readonly Queue<AlarmSchedule.AlarmEvent> pending = new Queue<AlarmSchedule.AlarmEvent>();
         readonly ColorMessageEditor input;
@@ -129,7 +132,12 @@ namespace PainelAtalhos
             for (int i = 0; i < PunchNames.Length; i++)
             {
                 int y = 15 + i * 44;
-                Theme.Label(timeline, PunchNames[i], 49, y, 234, 44);
+                // nome e contagem "em XhYY" na MESMA linha — os três elementos
+                // (marcador em NodeY, nome e horário) dividem o centro y+22
+                punchNames[i] = Theme.Label(timeline, PunchNames[i], 49, y + 12, 214, 20, Theme.Text, 10);
+                punchNames[i].TextAlign = ContentAlignment.MiddleLeft;
+                punchIn[i] = Theme.Label(timeline, "", 49, y + 12, 96, 20, Theme.Accent, 8);
+                punchIn[i].TextAlign = ContentAlignment.MiddleLeft;
                 punches[i] = Theme.Label(timeline, "—", 280, y, 67, 44, size: 11, bold: true);
                 punches[i].TextAlign = ContentAlignment.MiddleRight;
             }
@@ -195,7 +203,6 @@ namespace PainelAtalhos
             else for (int i = 0; i < punchLabels.Length; i++)
                 punchLabels[i] = next.Punches[i].ToString("HH:mm", CultureInfo.InvariantCulture);
             for (int i = 0; i < punches.Length; i++) punches[i].Text = punchLabels[i];
-            punchMask = -1;
             Array.Fill(milestoneStates, -1);
             ring.Progress = 0f;
             ringTimer.Stop();
@@ -364,76 +371,116 @@ namespace PainelAtalhos
 
         void UpdateTimeline(DateTime now)
         {
-            int mask = 0;
             bool highlightNext = true;
             for (int i = 0; i < punches.Length; i++)
             {
                 bool elapsed = schedule != null && now >= schedule.Punches[i];
-                if (elapsed) mask |= 1 << i;
                 bool upcoming = schedule != null && !elapsed && highlightNext;
                 if (upcoming) highlightNext = false;
-                int state = (elapsed ? 1 : 0) | (upcoming ? 2 : 0);
-                milestoneStates[i] = state;
+                milestoneStates[i] = (elapsed ? 1 : 0) | (upcoming ? 2 : 0);
             }
-            if (mask != punchMask)
+            // três estados: passado = cinza escurecido SEM negrito; próximo =
+            // nome claro + hora roxa em negrito + "em XhYY" embaixo do nome;
+            // futuro = texto claro normal. Só o próximo compete com o atual.
+            for (int i = 0; i < punches.Length; i++)
             {
-                punchMask = mask;
-                for (int i = 0; i < punches.Length; i++)
-                    punches[i].ForeColor = (mask & (1 << i)) != 0 ? Theme.Accent : Theme.Text;
+                int st = milestoneStates[i];
+                punchNames[i].ForeColor = st == 2 ? Theme.Text : st == 1 ? Passed : Theme.Muted;
+                punches[i].ForeColor = st == 2 ? Theme.Accent : st == 1 ? Passed : Theme.Muted;
+                punches[i].Font = Theme.Font(11, st == 2);
+                punchIn[i].Text = st == 2 && schedule != null
+                    ? TempoAte(schedule.Punches[i], now) : "";
+                // "em X" fica logo após o nome, na mesma linha — a posição é
+                // medida a cada atualização porque o nome muda de tamanho
+                if (punchIn[i].Text.Length > 0)
+                {
+                    int nomeW = TextRenderer.MeasureText(punchNames[i].Text, punchNames[i].Font).Width;
+                    punchIn[i].Left = Math.Min(49 + nomeW + 8, 268);
+                }
             }
             if (schedule != null) timeline.Invalidate();
+        }
+
+        /// <summary>"em 2h55" / "em 45min" / "em menos de 1min" até o próximo
+        /// horário — atualizado a cada Tick (1s) junto com o restante.</summary>
+        static string TempoAte(DateTime alvo, DateTime agora)
+        {
+            var d = alvo - agora;
+            if (d < TimeSpan.Zero) d = TimeSpan.Zero;
+            int h = (int)d.TotalHours, m = d.Minutes;
+            if (h > 0) return $"em {h}h{m:00}";
+            if (m > 0) return $"em {m}min";
+            return "em menos de 1min";
         }
 
         void TimelinePaint(object? sender, PaintEventArgs e)
         {
             var graphics = e.Graphics;
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            float x = timeline.LogicalToDeviceUnits(28);
+            int D(int v) => timeline.LogicalToDeviceUnits(v);
+            float x = D(28);
             float top = NodeY(0), bottom = NodeY(7);
-            float width = timeline.LogicalToDeviceUnits(6);
+            float width = D(2); // linha fina — os marcadores ficam POR CIMA
+
+            // fundo suave roxo atrás do próximo horário
+            int nextIdx = Array.IndexOf(milestoneStates, 2);
+            if (nextIdx >= 0)
+            {
+                var row = punches[nextIdx].Bounds;
+                var soft = new Rectangle(10, row.Top - 3, timeline.Width - 20, row.Height + 6);
+                Theme.Rounded(graphics, soft, D(8), Color.FromArgb(24, Theme.Accent), Color.FromArgb(24, Theme.Accent));
+            }
+
+            // trilha cinza + trecho roxo apagado até o PRÓXIMO horário —
+            // a linha nunca passa por cima dos marcadores (eles vêm depois)
             using var track = new Pen(Theme.Border, width) { StartCap = LineCap.Round, EndCap = LineCap.Round };
             graphics.DrawLine(track, x, top, x, bottom);
-            if (schedule == null) return;
+            if (schedule != null)
+            {
+                float fim = nextIdx >= 0 ? NodeY(nextIdx) : bottom;
+                if (fim > top + 0.5f)
+                {
+                    using var progress = new Pen(Color.FromArgb(105, Theme.Accent), width)
+                    { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                    graphics.DrawLine(progress, x, top, x, fim);
+                }
+            }
 
-            float y = (float)TimelineY(AlarmNow);
-            bool moving = y > top && y < bottom;
-            using var dot = new SolidBrush(Theme.Text);
-            float radius = width / 2;
+            // um marcador por horário, todos centrados na linha e na linha de
+            // texto da fileira — SEM marcador de "agora" e SEM "✓"
             for (int i = 0; i < punches.Length; i++)
             {
                 float center = NodeY(i);
-                if (milestoneStates[i] == 2 && (!moving || Math.Abs(center - y) > width * 1.5f))
-                    graphics.FillEllipse(dot, x - radius, center - radius, width, width);
+                int st = milestoneStates[i];
+                if ((st & 1) != 0)
+                {
+                    // passado: ponto sólido pequeno (8px), roxo apagado
+                    float d = D(8);
+                    using var disc = new SolidBrush(Color.FromArgb(115, Theme.Accent));
+                    graphics.FillEllipse(disc, x - d / 2, center - d / 2, d, d);
+                }
+                else if (st == 2)
+                {
+                    // próximo: ponto maior (14px), roxo vivo com halo
+                    float d = D(14), halo = d * 2.1f;
+                    using var haloBrush = new SolidBrush(Color.FromArgb(45, Theme.Accent));
+                    graphics.FillEllipse(haloBrush, x - halo / 2, center - halo / 2, halo, halo);
+                    using var dot = new SolidBrush(Theme.Accent);
+                    graphics.FillEllipse(dot, x - d / 2, center - d / 2, d, d);
+                }
+                else
+                {
+                    // futuro: anel vazio cinza
+                    float d = D(10);
+                    using var fundo = new SolidBrush(Theme.Card);
+                    graphics.FillEllipse(fundo, x - d / 2, center - d / 2, d, d);
+                    using var ringPen = new Pen(Theme.Border, Math.Max(1, D(2)));
+                    graphics.DrawEllipse(ringPen, new RectangleF(x - d / 2, center - d / 2, d, d));
+                }
             }
-            if (!moving) return;
-            using var progress = new Pen(Theme.Accent, width) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            graphics.DrawLine(progress, x, top, x, y);
-            float diameter = timeline.LogicalToDeviceUnits(8);
-            var marker = new RectangleF(x - diameter / 2, y - diameter / 2, diameter, diameter);
-            using var fill = new SolidBrush(Theme.Accent);
-            using var outline = new Pen(Theme.Text, timeline.LogicalToDeviceUnits(2));
-            graphics.FillEllipse(fill, marker);
-            graphics.DrawEllipse(outline, marker);
         }
 
         int NodeY(int index) => punches[index].Top + punches[index].Height / 2;
-
-        double TimelineY(DateTime now)
-        {
-            if (schedule == null) return NodeY(0);
-            if (now <= schedule.Punches[0]) return NodeY(0);
-            if (now >= schedule.Punches[7]) return NodeY(7);
-            for (int i = 0; i < 7; i++)
-            {
-                if (now < schedule.Punches[i + 1])
-                {
-                    double span = (schedule.Punches[i + 1] - schedule.Punches[i]).TotalSeconds;
-                    double fraction = span <= 0 ? 0 : (now - schedule.Punches[i]).TotalSeconds / span;
-                    return NodeY(i) + fraction * (NodeY(i + 1) - NodeY(i));
-                }
-            }
-            return NodeY(7);
-        }
 
         void UpdateClockFace(DateTime now, bool outOfSync)
         {
@@ -542,6 +589,7 @@ namespace PainelAtalhos
             var next = schedule?.NextEvent();
             UpdateRing(now, render, RequiresSync, next);
             UpdateRingTimer(render, RequiresSync, next);
+            if (render) timeline.Invalidate(); // marcador do "agora" desliza liso
         }
 
         async void SyncClock()

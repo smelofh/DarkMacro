@@ -20,29 +20,29 @@ internal sealed class AtendimentoEditor : UserControl
     public AtendimentoEditor(Atendimento item)
     {
         Item = item;
-        BackColor = Theme.Canvas;
-        Padding = new Padding(16, 14, 16, 14);
+        BackColor = Theme.Card; // o editor mora dentro do cartão do painel
+        Padding = new Padding(12, 10, 12, 10);
 
+        // grade de 8px: pedido e nome lado a lado; motivo abaixo; ação no resto
         var grid = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, BackColor = Color.Transparent,
+            Dock = DockStyle.Fill, ColumnCount = 2, BackColor = Color.Transparent,
             Margin = Padding.Empty
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));    // rótulo caso
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); // campo caso
-        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));    // rótulo nome
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); // campo nome
-        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));    // rótulo motivo
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); // campo motivo (uma linha)
-        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));    // rótulo ação
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // campo ação (resto do espaço)
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // 0 rótulos pedido + nome
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); // 1 campos pedido + nome
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // 2 rótulo motivo
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); // 3 campo motivo
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // 4 rótulo ação
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // 5 campo ação (resto)
         Controls.Add(grid);
 
-        CasoBox = Adicionar(grid, 0, "N° do pedido", true);
-        NomeBox = Adicionar(grid, 2, "Nome do entregador", true);
-        MotivoBox = Adicionar(grid, 4, "Motivo do contato", true);
-        AcaoBox = Adicionar(grid, 6, "Ação tomada", false);
+        CasoBox = Adicionar(grid, 0, 0, 1, "N° do pedido", true);
+        NomeBox = Adicionar(grid, 1, 0, 1, "Nome do entregador", true);
+        MotivoBox = Adicionar(grid, 0, 2, 2, "Motivo do contato", true);
+        AcaoBox = Adicionar(grid, 0, 4, 2, "Ação tomada", false);
 
         carregando = true;
         CasoBox.Text = Item.Caso; NomeBox.Text = Item.Entregador;
@@ -55,21 +55,24 @@ internal sealed class AtendimentoEditor : UserControl
         AcaoBox.TextChanged += (_, _) => Tocou(() => Item.Acao = AcaoBox.Text);
     }
 
-    ColorMessageEditor Adicionar(TableLayoutPanel grid, int row, string rotulo, bool umaLinha)
+    ColorMessageEditor Adicionar(TableLayoutPanel grid, int col, int row, int span, string rotulo, bool umaLinha)
     {
+        // coluna da esquerda ganha margem direita = vão entre as duas colunas
+        var gap = col == 0 && span == 1 ? 10 : 0;
         var label = new Label
         {
             Text = rotulo, ForeColor = Theme.Muted, BackColor = Color.Transparent,
             Font = Theme.Font(9), Dock = DockStyle.Fill, UseMnemonic = false,
-            TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 0, 0, 3)
+            TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 0, gap, 3)
         };
-        grid.Controls.Add(label, 0, row);
+        grid.Controls.Add(label, col, row);
+        if (span > 1) grid.SetColumnSpan(label, span);
 
         // moldura arredondada igual aos campos do app (borda accent no foco)
         var frame = new EditFrame
         {
             Dock = DockStyle.Fill,
-            Margin = new Padding(0, 0, 0, umaLinha ? 8 : 12)
+            Margin = new Padding(0, 0, gap, umaLinha ? 8 : 12)
         };
         var editor = ColorMessageEditor.Create(rotulo, singleLine: umaLinha);
         frame.Controls.Add(editor);
@@ -83,7 +86,8 @@ internal sealed class AtendimentoEditor : UserControl
         frame.Padding = umaLinha
             ? new Padding(11, 9, 8, 4)
             : new Padding(9, 6, 9, 6);
-        grid.Controls.Add(frame, 0, row + 1);
+        grid.Controls.Add(frame, col, row + 1);
+        if (span > 1) grid.SetColumnSpan(frame, span);
         return editor;
     }
 

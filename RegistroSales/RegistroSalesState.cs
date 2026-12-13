@@ -24,6 +24,20 @@ internal sealed class RegistroSalesState
     /// <summary>Persistência compartilhada (criada pelo painel da aba).</summary>
     public RegistroStorage? Storage;
 
+    /// <summary>True depois que o estado foi carregado do disco — a carga
+    /// acontece UMA vez, mesmo com dois painéis (aba + janela) no mesmo state.</summary>
+    public bool Carregado;
+
+    /// <summary>Carrega do disco apenas na primeira chamada; as demais são no-op.
+    /// Sem isso, o painel da janela destacada recarregava o JSON e substituía
+    /// os objetos Atendimento, deixando a aba presa em instâncias órfãs.</summary>
+    public void CarregarUmaVez(RegistroStorage storage)
+    {
+        if (Carregado) return;
+        storage.Carregar(this);
+        Carregado = true;
+    }
+
     /// <summary>Disparado sempre que algo muda — as duas UIs se atualizam.</summary>
     public event Action? Changed;
 

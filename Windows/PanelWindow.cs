@@ -24,8 +24,13 @@ namespace PainelAtalhos
         readonly MacroSwitch toggle, selectionMode, pressEnter;
     MacroSwitch? macrosSwitch;
         readonly AlarmPanel alarms;
-        readonly NotesPanel notes;
-        readonly RegistroSales.RegistroSalesPanel registroSales;
+        // telas preguiçosas: Notas, Registro Sales e Config só são criadas
+        // na primeira abertura — cada Scintilla/IO adiado deixa a janela
+        // aparecer mais rápido. Alarmes e Macros nascem junto (os alarmes
+        // precisam funcionar desde o início).
+        NotesPanel? notes;
+        RegistroSales.RegistroSalesPanel? registroSales;
+        Panel? configPanel;
         readonly UpdateButton update;
         bool checkingUpdates, requestedUpdateResult;
         CancellationTokenSource? updateOperation;
@@ -37,8 +42,15 @@ namespace PainelAtalhos
         readonly NotifyIcon tray;
         bool exitRequested, firstNameOnly;
         Func<Task<bool>>? saveAttendant;
+        ColorMessageEditor? nameEditor;   // campo "Seu nome" no cartão Perfil (Config)
+        Action? refreshGreeting;          // atualiza a saudação do menu na hora
+        bool focusAttendant;              // saudação clicada → abre Config com cursor no campo
         bool savingSettings, exitInProgress;
         enum Section { Macros, Alarms, Notes, Config, Registro }
+        Section current = Section.Macros;
+        bool statusError;
+        const string StatusHintAtivo = "Pressione uma tecla configurada para testar sua macro.";
+        const string StatusHintPausado = "Macros desativadas. Você ainda pode editar e testar pelo painel.";
 
         public PanelWindow(SettingsStore store, Settings settings, string notice, bool startInTray)
         {
@@ -81,52 +93,85 @@ namespace PainelAtalhos
             MaximizeBox = false;
             DoubleBuffered = true;
 
-            var sidebar = Theme.Add(this, new Panel { BackColor = Theme.Sidebar }, 0, 0, 200, 660);
-            Theme.Label(sidebar, "DarkMacro", 20, 22, 164, 30, size: 15, bold: true);
-            Theme.Label(sidebar, version, 20, 55, 172, 20, Theme.Accent, 8, true);
+            var sidebar = Theme.Add(this, new Panel { BackColor = Theme.Sidebar }, 0, 0, Theme.SidebarWidth, 660);
+            // marca "DarkMacro": texto puro no X dos botões; a base do controle
+            // fica em y=76 → exatamente 24px até o primeiro botão (y=100)
+            Theme.Add(sidebar, new BrandMark(version), 12, 14, 176, 62);
             // switch "Macros ativas" virou atalho "Config" no rodapé da sidebar
             activity = Theme.Label(sidebar, "", 64, 590, 127, 28);
             activity.Visible = false;
             toggle = Theme.Add(sidebar, new MacroSwitch(), 18, 591, 39, 24);
             toggle.Visible = false;
-            var section = Theme.Label(this, "Suas macros", 234, 18, 510, 34, size: 17, bold: true);
-            var subtitle = Theme.Label(this, "", 234, 54, 493, 22, Theme.Muted);
-            update = Theme.Add(this, new UpdateButton(), 939, 614, 36, 36);
+            // grade de 8px: título e subtítulo na mesma posição em todas as telas
+            // (FlatLabel/NoPadding → 1º pixel do texto exatamente em ContentLeft)
+            var section = Theme.Label(this, "Suas macros", Theme.ContentLeft, 16, Theme.ContentWidth, 32, size: 16, bold: true);
+            var subtitle = Theme.Label(this, "", Theme.ContentLeft, 48, Theme.ContentWidth, 24, Theme.Muted);
+            subtitle.AutoEllipsis = true;
+            update = Theme.Add(this, new UpdateButton(), 952, 616, 36, 36);
             update.Click += delegate {
                 if (updateOperation != null && update.IsDownloading) updateOperation.Cancel();
                 else CheckUpdates(true);
             };
 
-            var left = Theme.Add(this, new Card(), 224, 88, 250, 514);
-            var right = Theme.Add(this, new Card(), 490, 88, 486, 514);
-            alarms = Theme.Add(this, new AlarmPanel(), 224, 88, 752, 514);
-            notes = Theme.Add(this, new NotesPanel(store), 224, 88, 752, 514);
-            registroSales = Theme.Add(this, new RegistroSales.RegistroSalesPanel(), 224, 88, 752, 514);
-            var config = Theme.Add(this, new Card(), 224, 88, 752, 280);
-            MacroSwitch startupSwitch = null!, rememberSwitch = null!;
+            var left = Theme.Add(this, new Card(), Theme.ContentLeft, Theme.ContentTop, 250, Theme.ContentHeight);
+            var right = Theme.Add(this, new Card(), Theme.ContentLeft + 266, Theme.ContentTop, 486, Theme.ContentHeight);
+            alarms = Theme.Add(this, new AlarmPanel(), Theme.ContentLeft, Theme.ContentTop, Theme.ContentWidth, Theme.ContentHeight);
+            // Registro\ ao lado do exe é criado já na abertura, mesmo sem
+            // abrir a aba Registro Sales (os TXTs diários moram lá)
+            RegistroSales.RegistroStorage.GarantirPasta();
+            MacroSwitch? startupSwitch = null; // Config pode ainda não existir quando a bandeja alterna
             void ChangeStartup() => Try(() => {
                 DesktopPreferences.StartWithWindows = !DesktopPreferences.StartWithWindows;
                 startup.Checked = DesktopPreferences.StartWithWindows;
-                startupSwitch.SetActive(startup.Checked);
+                startupSwitch?.SetActive(startup.Checked);
             });
-            startupSwitch = AddEditorSwitch(config, "Iniciar com o Windows", 26, 33, ChangeStartup);
-            startupSwitch.SetActive(startup.Checked);
             startup.Click += (_, _) => ChangeStartup();
-            Theme.Label(config, "Abre o DarkMacro na bandeja quando você entra no Windows.", 75, 60, 650, 24, Theme.Muted);
-            rememberSwitch = AddEditorSwitch(config, "Lembrar horários da jornada", 26, 115, () => Try(() => {
-                alarms.SetRememberShift(!alarms.RememberShift);
+            // Config só é montada quando a aba abre pela primeira vez —
+            // cartão "Perfil" (nome do atendente) acima do cartão de opções
+            Panel BuildConfig()
+            {
+                var wrap = Theme.Add(this, new Panel { BackColor = Theme.Canvas },
+                    Theme.ContentLeft, Theme.ContentTop, Theme.ContentWidth, 396);
+
+                var perfil = Theme.Add(wrap, new Card(), 0, 0, Theme.ContentWidth, 108);
+                Theme.Label(perfil, "Perfil", 20, 12, 300, 22, Theme.Text, 11, true);
+                nameEditor = Theme.Edit(perfil, "Seu nome", 20, 40, 360, 36, maxLength: 80);
+                nameEditor.Text = settings.Attendant; // preserva o nome já salvo
+                Theme.Label(perfil, "Usado na saudação e na variável {seu_nome} das macros.", 20, 84, 712, 20, Theme.Muted, 8.5f);
+                saveAttendant = SaveAttendant;
+                nameEditor.Leave += async delegate { await SaveAttendant(); };
+                nameEditor.KeyDown += async delegate(object? s, KeyEventArgs e) {
+                    if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await SaveAttendant(); }
+                };
+                // salva ~500ms depois de parar de digitar — clicar num botão
+                // do menu não dispara Leave de forma confiável no Scintilla
+                var nomeTimer = new System.Windows.Forms.Timer { Interval = 500 };
+                nomeTimer.Tick += async delegate { nomeTimer.Stop(); await SaveAttendant(); };
+                nameEditor.TextChanged += delegate {
+                    nomeTimer.Stop(); nomeTimer.Start();
+                    refreshGreeting?.Invoke(); // menu acompanha a digitação na hora
+                };
+
+                var config = Theme.Add(wrap, new Card(), 0, 116, Theme.ContentWidth, 280);
+                startupSwitch = AddEditorSwitch(config, "Iniciar com o Windows", 26, 33, ChangeStartup);
+                startupSwitch.SetActive(startup.Checked);
+                Theme.Label(config, "Abre o DarkMacro na bandeja quando você entra no Windows.", 75, 60, 650, 24, Theme.Muted);
+                MacroSwitch rememberSwitch = null!;
+                rememberSwitch = AddEditorSwitch(config, "Lembrar horários da jornada", 26, 115, () => Try(() => {
+                    alarms.SetRememberShift(!alarms.RememberShift);
+                    rememberSwitch.SetActive(alarms.RememberShift);
+                }));
                 rememberSwitch.SetActive(alarms.RememberShift);
-            }));
-            Theme.Label(config, "Ao abrir o programa, ativa a última escala salva.", 75, 142, 650, 24, Theme.Muted);
-            // liga/desliga geral das macros — mora aqui na aba Config
-            macrosSwitch = AddEditorSwitch(config, "Macros ativas", 26, 197, () => Toggle());
-            macrosSwitch.SetActive(settings.Active);
-            Theme.Label(config, "Liga ou pausa todas as macros de uma vez.", 75, 224, 650, 24, Theme.Muted);
-            AddAttendantEditor(sidebar);
+                Theme.Label(config, "Ao abrir o programa, ativa a última escala salva.", 75, 142, 650, 24, Theme.Muted);
+                // liga/desliga geral das macros — mora aqui na aba Config
+                macrosSwitch = AddEditorSwitch(config, "Macros ativas", 26, 197, () => Toggle());
+                macrosSwitch.SetActive(settings.Active);
+                Theme.Label(config, "Liga ou pausa todas as macros de uma vez.", 75, 224, 650, 24, Theme.Muted);
+                return wrap;
+            }
             var nextAlarm = Theme.Label(this, "Próximo alarme · —", 739, 23, 237, 40, Theme.Accent, 11, true);
             nextAlarm.TextAlign = ContentAlignment.MiddleRight;
             ThemeButton macrosTab = null!, alarmTab = null!, notesTab = null!, configTab = null!, registroTab = null!;
-            Section current = Section.Macros;
             alarms.ClockCorrected += ShowClockToast;
             Action updateSyncHeader = () => {
                 nextAlarm.Visible = current == Section.Macros;
@@ -137,49 +182,121 @@ namespace PainelAtalhos
             };
             Action<Section> switchTab = tab => {
                 current = tab;
+                _ = SaveAttendant(); // nome digitado no Perfil salva ao trocar de tela
+                // telas preguiçosas: criadas só na primeira abertura da aba
+                if (tab == Section.Notes && notes == null)
+                    notes = Theme.Add(this, new NotesPanel(store), Theme.ContentLeft, Theme.ContentTop, Theme.ContentWidth, Theme.ContentHeight);
+                if (tab == Section.Registro && registroSales == null)
+                    registroSales = Theme.Add(this, new RegistroSales.RegistroSalesPanel(), Theme.ContentLeft, Theme.ContentTop, Theme.ContentWidth, Theme.ContentHeight);
+                if (tab == Section.Config && configPanel == null)
+                    configPanel = BuildConfig();
                 left.Visible = right.Visible = current == Section.Macros;
-                notes.Visible = current == Section.Notes;
-                if (notes.Visible) notes.LoadNotes();
+                if (notes != null)
+                {
+                    notes.Visible = current == Section.Notes;
+                    if (notes.Visible) notes.LoadNotes();
+                }
                 notesTab.MarkSelected(current == Section.Notes);
-                config.Visible = current == Section.Config;
-                registroSales.Visible = current == Section.Registro;
+                if (configPanel != null) configPanel.Visible = current == Section.Config;
+                // saudação clicada → cursor no campo "Seu nome" do Perfil
+                if (tab == Section.Config && focusAttendant)
+                {
+                    focusAttendant = false;
+                    BeginInvoke(() => { nameEditor?.Focus(); nameEditor?.SelectAll(); });
+                }
+                if (registroSales != null) registroSales.Visible = current == Section.Registro;
                 alarms.Visible = current == Section.Alarms;
                 updateSyncHeader();
-                // na aba Registro o título acompanha a régua das box (x=250);
-                // nas demais abas fica na borda dos cartões (x=234)
-                int headerX = current == Section.Registro ? 250 : 234;
-                section.Left = headerX;
-                subtitle.Left = headerX;
                 section.Text = current == Section.Notes ? "Notas" : current == Section.Config ? "Config" : current == Section.Registro ? "Registro Sales" : current == Section.Alarms ? "Alarmes da jornada" : "Suas macros";
-                subtitle.Text = current == Section.Notes ? "Notas recentes" : current == Section.Config ? "" : current == Section.Registro ? "Registro de atendimento do Sales" : current == Section.Alarms ? "Início de pausa/lanche e saída avisam 5 min e 15s antes. Retornos, 1min15s." :
+                subtitle.Text = current == Section.Notes ? "Anotações para consultar durante o atendimento." : current == Section.Config ? "Preferências do DarkMacro e da jornada." : current == Section.Registro ? "Registro de atendimento do Sales" : current == Section.Alarms ? "Início de pausa/lanche e saída avisam 5 min e 15s antes. Retornos, 1min15s." :
                     "Respostas prontas a uma tecla de distância.";
+                // rodapé de atalhos só aparece na tela de Macros; erros de
+                // outras telas voltam a mostrar a barra via Report()
+                // (status ainda é null no switchTab inicial do construtor)
+                if (status != null)
+                {
+                    status.Visible = current == Section.Macros;
+                    if (current == Section.Macros && !statusError)
+                        status.Text = settings.Active ? StatusHintAtivo : StatusHintPausado;
+                }
                 configTab.MarkSelected(current == Section.Config);
                 registroTab.MarkSelected(current == Section.Registro);
                 macrosTab.MarkSelected(current == Section.Macros);
                 alarmTab.MarkSelected(current == Section.Alarms);
+                // anel de foco só vale durante a navegação por teclado — se a
+                // troca de tela foi programática (ex.: alarme), o foco ficava
+                // "preso" no botão anterior e a borda roxa não saía
+                macrosTab.ClearFocusRing(); alarmTab.ClearFocusRing();
+                notesTab.ClearFocusRing(); configTab.ClearFocusRing(); registroTab.ClearFocusRing();
             };
             var navigation = Theme.Add(sidebar, new FlowLayoutPanel {
                 FlowDirection = FlowDirection.TopDown, WrapContents = false
             }, 12, 100, 176, 240);
-            macrosTab = (ThemeButton)Theme.Button(navigation, "Macros", 0, 0, 176, 42, () => switchTab(Section.Macros));
-            alarmTab = (ThemeButton)Theme.Button(navigation, "Alarmes", 0, 0, 176, 42, async () => {
+            // item de menu com ícone vetorial (NavButton) — um por seção
+            ThemeButton AddNav(string text, int icon, Action act)
+            {
+                var b = Theme.Add(navigation, new NavButton(icon) { Text = text }, 0, 0, 176, 42);
+                b.Click += delegate { act(); };
+                return b;
+            }
+            macrosTab = AddNav("Macros", 0, () => switchTab(Section.Macros));
+            alarmTab = AddNav("Alarmes", 1, async () => {
                 if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Alarms);
             });
             macrosTab.Margin = new Padding(0, 0, 0, 4);
             alarmTab.Margin = macrosTab.Margin;
-            notesTab = (ThemeButton)Theme.Button(navigation, "Notas", 0, 0, 176, 42, async () => {
+            notesTab = AddNav("Notas", 2, async () => {
                 if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Notes);
             });
             notesTab.Margin = macrosTab.Margin;
             // Registro Sales acima de Config na navegação
-            registroTab = (ThemeButton)Theme.Button(navigation, "Registro Sales", 0, 0, 176, 42, async () => {
+            registroTab = AddNav("Registro Sales", 3, async () => {
                 if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Registro);
             });
             registroTab.Margin = macrosTab.Margin;
-            configTab = (ThemeButton)Theme.Button(navigation, "Config", 0, 0, 176, 42, async () => {
+            configTab = AddNav("Config", 4, async () => {
                 if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Config);
             });
             configTab.Margin = Padding.Empty;
+
+            // saudação do menu — só texto centralizado; o nome se edita em
+            // Config > Perfil. Declarada aqui porque usa switchTab.
+            void AddGreeting(Panel sidebar)
+            {
+                var greeting = Theme.Add(sidebar, new FlatLinkLabel {
+                    Font = Theme.Font(11, true), LinkColor = Theme.Text, ActiveLinkColor = Theme.Accent,
+                    VisitedLinkColor = Theme.Text, LinkBehavior = LinkBehavior.NeverUnderline,
+                    TextAlign = ContentAlignment.MiddleCenter, AutoSize = false,
+                    AccessibleDescription = "Clique para definir seu nome"
+                }, 12, 506, 176, 68);
+                string FitGreeting(string text)
+                {
+                    int limite = greeting.Width - 16;
+                    if (TextRenderer.MeasureText(text, greeting.Font).Width <= limite) return text;
+                    while (text.Length > 1 &&
+                           TextRenderer.MeasureText(text + "…", greeting.Font).Width > limite)
+                        text = text[..^1];
+                    return text + "…";
+                }
+                // a saudação lê o texto vivo do campo quando ele existe —
+                // atualiza enquanto se digita, antes mesmo de salvar
+                refreshGreeting = () => {
+                    string nome = nameEditor == null ? settings.Attendant : nameEditor.Text.Trim();
+                    greeting.Text = string.IsNullOrWhiteSpace(nome)
+                        ? "Definir seu nome"
+                        : FitGreeting(Shortcut.GreetingForHour(alarms.AlarmNow.Hour) + ", " + nome);
+                };
+                alarms.ClockHourChanged += () => refreshGreeting();
+                greeting.LinkClicked += async delegate
+                {
+                    // mesma guarda do botão Config: confirma rascunho de macro
+                    if (current == Section.Macros && !await ConfirmDraft()) return;
+                    focusAttendant = true;
+                    switchTab(Section.Config);
+                };
+                refreshGreeting();
+            }
+            AddGreeting(sidebar);
             switchTab(Section.Macros);
             alarms.AlarmRaised += delegate {
                 RestoreFromTray();
@@ -252,14 +369,15 @@ namespace PainelAtalhos
                 UpdateSaveButton();
             };
 
-            status = Theme.Label(this, "", 224, 607, 420, 47, Theme.Muted);
-            var credit = Theme.Label(this, "Feito com amor por", 650, 623, 102, 20, Theme.Muted, 8);
+            status = Theme.Label(this, "", Theme.ContentLeft, 608, Theme.ContentWidth, 32, Theme.Muted);
+            status.AutoEllipsis = true;
+            var credit = Theme.Label(this, "Feito com amor por", 650, 620, 102, 20, Theme.Muted, 8);
             credit.AutoSize = true;
-            var author = Theme.Add(this, new LinkLabel { Text = "Sergio Melo", LinkColor = Theme.Text,
+            var author = Theme.Add(this, new FlatLinkLabel { Text = "Sergio Melo", LinkColor = Theme.Text,
                 ActiveLinkColor = Theme.Accent, VisitedLinkColor = Theme.Text, LinkBehavior = LinkBehavior.NeverUnderline,
-                Font = Theme.Font(8, true), AutoSize = true }, credit.Right + 4, 623, 75, 20);
+                Font = Theme.Font(8, true), AutoSize = true }, credit.Right + 4, 620, 75, 20);
             author.LinkClicked += delegate { Try(() => Native.Launch("https://www.instagram.com/s.melofh/")); };
-            Theme.Label(this, "♥", author.Right + 4, 617, 22, 23, Color.FromArgb(255, 92, 104), 13);
+            Theme.Label(this, "♥", author.Right + 4, 614, 22, 23, Color.FromArgb(255, 92, 104), 13);
             Native.StyleTitleBar(this);
 
             hotkeys = new Hotkeys(this, Execute);
@@ -274,8 +392,11 @@ namespace PainelAtalhos
             };
             Shown += delegate {
                 Try(alarms.RestoreSavedShift);
-                rememberSwitch.SetActive(alarms.RememberShift);
                 CheckUpdates(false);
+                // registro do ícone .dmacro em segundo plano — IO de registry
+                // que não precisa bloquear a primeira pintura
+                _ = Task.Run(() => SaveFileIcon.Register(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
             };
             if (startInTray) Shown += (_, _) => Hide();
             Shown += (_, _) => BeginInvoke(RevealFirstFrame);
@@ -357,55 +478,26 @@ namespace PainelAtalhos
             return false;
         }
 
-        void AddAttendantEditor(Panel sidebar)
+        /// <summary>Salva o nome do cartão Perfil (Enter, saída do campo ou
+        /// fechamento do app). Nome vazio é permitido → saudação vira
+        /// "Definir seu nome".</summary>
+        async Task<bool> SaveAttendant()
         {
-            var label = Theme.Label(sidebar, "SEU NOME", 19, 496, 165, 22, Theme.Muted, 8, true);
-            var editor = Theme.Edit(sidebar, "Seu nome", 12, 523, 176, 36, maxLength: 80);
-            var editorFrame = editor.Parent!;
-            var greeting = Theme.Add(sidebar, new LinkLabel {
-                Font = Theme.Font(11, true), LinkColor = Theme.Text, ActiveLinkColor = Theme.Accent,
-                VisitedLinkColor = Theme.Text, LinkBehavior = LinkBehavior.NeverUnderline,
-                TextAlign = ContentAlignment.MiddleLeft, AccessibleDescription = "Clique para editar seu nome"
-            }, 19, 506, 165, 68);
-            bool editing = String.IsNullOrWhiteSpace(settings.Attendant);
-            Action updateGreeting = () => greeting.Text = Shortcut.GreetingForHour(alarms.AlarmNow.Hour) + ", " + settings.Attendant;
-            Action refresh = () => {
-                label.Visible = editorFrame.Visible = editing;
-                greeting.Visible = !editing;
-                updateGreeting();
-            };
-            alarms.ClockHourChanged += () => { if (!editing) updateGreeting(); };
-            greeting.LinkClicked += delegate {
-                editing = true;
-                editor.Text = settings.Attendant;
-                refresh();
-                editor.Focus();
-                editor.SelectAll();
-            };
-            saveAttendant = async () => {
-                if (!editing || String.IsNullOrWhiteSpace(editor.Text)) return true;
-                if (savingSettings) return false;
-                string value = editor.Text.Trim();
-                if (value != settings.Attendant)
-                {
-                    try
-                    {
-                        var changed = new Settings(settings.Entries, settings.Active, value);
-                        await ChangeSettings(changed);
-                    }
-                    catch (Exception error) { Report(error.Message, true); return false; }
-                }
-                editing = false;
-                refresh();
-                return true;
-            };
-            editor.Leave += async delegate { await saveAttendant(); };
-            editor.KeyDown += async delegate(object? sender, KeyEventArgs e) {
-                if (e.KeyCode != Keys.Enter) return;
-                e.SuppressKeyPress = true;
-                await saveAttendant();
-            };
-            refresh();
+            if (nameEditor == null) return true;
+            // se outra gravação estiver em curso, espera ela terminar — antes
+            // o pedido era descartado em silêncio e o nome digitado se perdia
+            for (int i = 0; i < 200 && savingSettings; i++) await Task.Delay(25);
+            if (savingSettings || nameEditor == null) return true;
+            string value = nameEditor.Text.Trim();
+            if (value == settings.Attendant) return true;
+            try
+            {
+                var changed = new Settings(settings.Entries, settings.Active, value);
+                await ChangeSettings(changed);
+            }
+            catch (Exception error) { Report(error.Message, true); return false; }
+            refreshGreeting?.Invoke();
+            return true;
         }
 
         protected override void Dispose(bool disposing)
@@ -526,7 +618,7 @@ namespace PainelAtalhos
                 BeginInvoke(async () => await ExitFromTray());
                 return;
             }
-            if (!notes.CloseNotes()) { e.Cancel = true; exitRequested = false; return; }
+            if (notes != null && !notes.CloseNotes()) { e.Cancel = true; exitRequested = false; return; }
             closing = true;
             updateOperation?.Cancel();
             hotkeys.Dispose();
@@ -555,7 +647,13 @@ namespace PainelAtalhos
             verticalOffset.Text = "Vertical  " + draft.Y + " px";
             UpdateSaveButton();
         }
-        void Report(string message, bool error = false) { status.Text = message; status.ForeColor = error ? Theme.Error : Theme.Muted; }
+        void Report(string message, bool error = false)
+        {
+            statusError = error;
+            status.Visible = true; // mensagem/erro precisa aparecer em qualquer tela
+            status.Text = message;
+            status.ForeColor = error ? Theme.Error : Theme.Muted;
+        }
         void Try(Action action) { try { action(); } catch (Exception error) { Report(error.Message, true); } }
         void RefreshRows(int row)
         {

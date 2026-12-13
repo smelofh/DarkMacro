@@ -15,6 +15,7 @@ internal sealed class FlatListBox : ListBox
     const int SB_VERT = 1;
 
     public event Action? Scrolled;
+    bool keyboardFocus; // foco real só na navegação por teclado (Tab/setas)
 
     public void HideNativeScrollBar()
     {
@@ -30,17 +31,53 @@ internal sealed class FlatListBox : ListBox
         // flags quebram a pintura dos itens (ficavam invisíveis até clicar)
     }
 
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        keyboardFocus = Control.MouseButtons == MouseButtons.None;
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        keyboardFocus = false;
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        keyboardFocus = false;
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        // clique em área vazia limpa seleção e foco — antes um item ficava
+        // marcado e às vezes dois apareciam destacados
+        if (e.Button == MouseButtons.Left && IndexFromPoint(e.Location) < 0)
+            ClearSelected();
+    }
+
     protected override void OnDrawItem(DrawItemEventArgs e)
     {
         if (e.Index < 0 || e.Index >= Items.Count) return;
         bool selecionado = (e.State & DrawItemState.Selected) != 0;
+        // anel de foco: SÓ quando a lista foi focada por teclado — clique de
+        // mouse não acende a borda roxa
+        bool temFoco = keyboardFocus && (e.State & DrawItemState.Focus) != 0;
         var bounds = e.Bounds;
-        // cartão arredondado: Selected roxo no selecionado, Field nos demais;
-        // texto sempre claro — Muted ficava "apagado" até clicar
-        Theme.Rounded(e.Graphics, bounds, 6,
+        // limpa TODO o fundo do item antes de desenhar — sem isso, restos da
+        // borda arredondada do item anterior ficavam nos cantos
+        using (var fundo = new SolidBrush(BackColor)) e.Graphics.FillRectangle(fundo, bounds);
+        // cartão com 6px de intervalo vertical entre itens (3px em cima + 3px
+        // embaixo) — antes usava o bounds inteiro e as bordas se encostavam
+        var card = Rectangle.Inflate(bounds, -2, -3);
+        Theme.Rounded(e.Graphics, card, 6,
             selecionado ? Theme.Selected : Theme.Field,
-            selecionado ? Theme.Accent : Theme.Border);
-        var textBounds = Rectangle.Inflate(bounds, -12, 0);
+            selecionado || temFoco ? Theme.Accent : Theme.Border);
+        var textBounds = Rectangle.Inflate(card, -12, 0);
         TextRenderer.DrawText(e.Graphics, Items[e.Index]?.ToString() ?? "", Font, textBounds,
             Theme.Text,
             TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |

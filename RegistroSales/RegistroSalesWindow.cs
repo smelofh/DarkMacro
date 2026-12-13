@@ -21,9 +21,19 @@ internal sealed class RegistroSalesWindow : Form
         storage = state.Storage ??= new RegistroStorage();
 
         Text = "Registro Sales";
+        // escala UMA vez aqui no Form — os filhos (incluindo o painel)
+        // herdam Inherit→Dpi; definir no painel escalaria duas vezes
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Icon = Icone();
         SeparateTaskbar.ParaRegistro(this); // botão próprio na barra de tarefas
-        FormBorderStyle = FormBorderStyle.None; // barra de título própria — 100% no tema
+        // MESMA barra de título da janela principal: moldura nativa escura
+        // (Native.StyleTitleBar), altura/fonte/botões idênticos — minimizar e
+        // fechar nativos. A chave "Sempre visível" foi para o rodapé do painel.
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = true;
+        Native.StyleTitleBar(this);
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = true;
         KeyPreview = false;
@@ -40,54 +50,12 @@ internal sealed class RegistroSalesWindow : Form
         }
         TopMost = state.AlwaysOnTop;
 
-        // barra de título própria: ícone + nome + switch + minimizar/fechar
-        var topo = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Sidebar, Padding = Padding.Empty };
-        var iconPic = new PictureBox
-        {
-            Bounds = new Rectangle(26, 8, 24, 24), SizeMode = PictureBoxSizeMode.Zoom,
-            BackColor = Color.Transparent, Image = Icone().ToBitmap()
-        };
-        var titulo = Theme.Label(topo, "Registro Sales", 58, 0, 280, 40, Theme.Text, 12, true);
-        topo.Controls.Add(iconPic);
-        topo.Controls.Add(titulo);
-
-        // lado direito da barra: "Sempre visível" + botões de janela,
-        // alinhados à direita com margem uniforme (mesmo grid dos botões do painel)
-        // (BackColor=Sidebar, não Transparent: ThemeButton pinta com a cor do pai)
-        var direita = new Panel { Dock = DockStyle.Right, Width = 290, BackColor = Theme.Sidebar };
-        var switchSempre = new MacroSwitch("Sempre visível") { Bounds = new Rectangle(0, 8, 39, 24) };
-        Theme.Label(direita, "Sempre visível", 45, 0, 140, 40, Theme.Muted, 9);
-        switchSempre.SetActive(state.AlwaysOnTop);
-        switchSempre.Click += (_, _) =>
-        {
-            state.AlwaysOnTop = !state.AlwaysOnTop;
-            switchSempre.SetActive(state.AlwaysOnTop);
-            TopMost = state.AlwaysOnTop;
-            storage.PedirSalvamento();
-        };
-        direita.Controls.Add(switchSempre);
-        Theme.Button(direita, "–", 188, 8, 34, 24, () => WindowState = FormWindowState.Minimized);
-        Theme.Button(direita, "✕", 230, 8, 34, 24, Close);
-        topo.Controls.Add(direita);
-
-        // arrastar a barra move a janela (áreas vazias e o título/ícone)
-        void Arrastar(Control c) => c.MouseDown += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left)
-            {
-                ReleaseCapture();
-                SendMessage(Handle, 0xA1, (IntPtr)0x2, IntPtr.Zero); // WM_NCLBUTTONDOWN/HTCAPTION
-            }
-        };
-        Arrastar(topo); Arrastar(iconPic); Arrastar(titulo);
         // painel compartilhado — mesmo estado da aba, nada se duplica.
-        // Dock: o ÚLTIMO adicionado posiciona primeiro — topo por último
-        // para a barra ficar no topo e o painel preencher o resto.
+        // A chave "Sempre visível" fica no rodapé do painel (statusBar),
+        // à direita — a barra de título nativa não tem espaço para ela.
         var painel = new RegistroSalesPanel(state, naJanela: true);
         painel.Dock = DockStyle.Fill;
         Controls.Add(painel);
-        Controls.Add(topo);
-        painel.BringToFront();
 
         // lembra a posição para a próxima abertura
         Move += (_, _) => SalvarBounds();
@@ -115,8 +83,16 @@ internal sealed class RegistroSalesWindow : Form
         }
     }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ReleaseCapture();
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    /// <summary>Tamanho mínimo convertido pela DPI real do monitor —
+    /// MinimumSize não participa do AutoScale, então sem isso uma janela
+    /// estreita em 150% deixaria a toolbar e o painel direito sobrepostos.
+    /// 780 lógicos cobrem a toolbar (~740) com folga.</summary>
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        double escala = DeviceDpi / 96.0;
+        MinimumSize = new Size((int)Math.Ceiling(780 * escala), (int)Math.Ceiling(520 * escala));
+    }
 
     /// <summary>Ícone vetorial desenhado por código — sem arquivo .ico.</summary>
     static Icon Icone()
