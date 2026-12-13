@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -10,8 +10,8 @@
     <AssemblyName>DarkMacro</AssemblyName>
     <RootNamespace>PainelAtalhos</RootNamespace>
     <ApplicationIcon>DarkMacro.ico</ApplicationIcon>
-    <Version>4.2.0</Version>
-    <InformationalVersion>4.2.0</InformationalVersion>
+    <Version>4.2.1</Version>
+    <InformationalVersion>4.2.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>DarkMacro</Product>
     <Company>Sergio Melo</Company>
