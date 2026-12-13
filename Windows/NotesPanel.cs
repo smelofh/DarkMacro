@@ -40,6 +40,11 @@ internal sealed class NotesPanel : Panel
     bool loaded;
     int wheelRemainder;
     readonly System.Windows.Forms.Timer scrollSettle = new() { Interval = 140 };
+    // arrastar para reordenar: a alça aparece no hover e o item anda ao vivo
+    Note? dragNote;
+    Point dragOrigin;
+    bool dragging, suppressClick;
+    readonly System.Windows.Forms.Timer dragScroll = new() { Interval = 50 };
 
     internal NotesPanel(SettingsStore store)
     {
@@ -101,8 +106,9 @@ internal sealed class NotesPanel : Panel
             }
             if (animating.Count == 0) hoverTimer.Stop();
         };
-        Disposed += (_, _) => { hoverTimer.Dispose(); scrollSettle.Dispose(); };
+        Disposed += (_, _) => { hoverTimer.Dispose(); scrollSettle.Dispose(); dragScroll.Dispose(); };
         list.MouseClick += (_, e) => {
+            if (suppressClick) { suppressClick = false; return; }
             int index = list.IndexFromPoint(e.Location);
             if (e.Button != MouseButtons.Left || index < 0) return;
             var note = (Note)list.Items[index];
@@ -120,6 +126,54 @@ internal sealed class NotesPanel : Panel
             if (e.KeyCode == Keys.Delete) Delete(note);
             else Open(note);
         };
+        // arrastar para reordenar — começa em qualquer ponto do cartão,
+        // menos sobre o lápis (editar título) e a lixeira (apagar)
+        list.MouseDown += (_, e) => {
+            if (e.Button == MouseButtons.Left) CommitTitleEdit();
+            dragNote = null; dragging = false; suppressClick = false;
+            if (e.Button != MouseButtons.Left) return;
+            int index = list.IndexFromPoint(e.Location);
+            if (index < 0) return;
+            var note = (Note)list.Items[index];
+            var row = list.GetItemRectangle(index);
+            var pencil = Rectangle.Inflate(PencilBounds(note, row),
+                list.LogicalToDeviceUnits(4), list.LogicalToDeviceUnits(4));
+            if (pencil.Contains(e.Location) || TrashBounds(row).Contains(e.Location)) return;
+            dragNote = note;
+            dragOrigin = e.Location;
+        };
+        list.MouseMove += (_, e) => {
+            if (dragNote == null) return; // UpdateHover já roda no handler acima
+            if (!dragging)
+            {
+                int threshold = list.LogicalToDeviceUnits(6);
+                if (Math.Abs(e.X - dragOrigin.X) + Math.Abs(e.Y - dragOrigin.Y) < threshold) return;
+                dragging = true;
+                list.Capture = true;
+                dragScroll.Start();
+                list.Invalidate();
+            }
+            MoveDragged(e.Location);
+        };
+        list.MouseUp += (_, e) => {
+            if (dragNote == null) return;
+            bool moved = suppressClick;
+            dragNote = null;
+            dragging = false;
+            list.Capture = false;
+            dragScroll.Stop();
+            list.Invalidate();
+            listScroll.Invalidate();
+            if (moved) PersistOrder();
+            // suppressClick continua true para o MouseClick seguinte ignorar o clique
+        };
+        dragScroll.Tick += (_, _) => {
+            if (!dragging || dragNote == null) { dragScroll.Stop(); return; }
+            var point = list.PointToClient(Cursor.Position);
+            point.Y = Math.Clamp(point.Y, 0, Math.Max(0, list.ClientSize.Height - 1));
+            AutoScrollDrag(point);
+            MoveDragged(point);
+        };
         empty = Theme.Label(this, "Nenhuma nota ainda.", 0, 62, 752, 32, Theme.Muted);
     }
 
@@ -128,7 +182,12 @@ internal sealed class NotesPanel : Panel
         if (loaded) return true;
         try
         {
-            var notes = store.LoadNotes().OrderByDescending(note => note.Updated).Select(note => new Note(note)).ToArray();
+            // notas com Order manual ficam na posição gravada; as demais
+            // (novas, nunca arrastadas) vêm primeiro por data, como antes
+            var notes = store.LoadNotes()
+                .OrderBy(note => note.Order < 0 ? 0 : 1)
+                .ThenBy(note => note.Order < 0 ? -note.Updated.Ticks : (long)note.Order)
+                .Select(note => new Note(note)).ToArray();
             list.Items.AddRange(notes);
             listScroll.Invalidate();
             empty.Visible = notes.Length == 0;
@@ -163,6 +222,70 @@ internal sealed class NotesPanel : Panel
             TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         int x = Math.Min(title.Left + size.Width + D(6), title.Right - D(34));
         return new Rectangle(x, title.Top + D(2), D(26), D(26));
+    }
+
+    /// <summary>Alça de arrasto: 2 colunas × 3 linhas de pontos na borda
+    /// esquerda do cartão, aparecendo no hover para indicar que a nota
+    /// pode ser reordenada.</summary>
+    Rectangle GripBounds(Rectangle row)
+    {
+        int D(int value) => list.LogicalToDeviceUnits(value);
+        var card = Rectangle.Inflate(row, -D(2), -D(4));
+        return new Rectangle(card.Left + D(4), card.Top + (card.Height - D(20)) / 2, D(12), D(20));
+    }
+
+    /// <summary>Reordena o item arrastado em tempo real: o alvo é o número
+    /// de fileiras cujo ponto médio está acima do cursor.</summary>
+    void MoveDragged(Point point)
+    {
+        if (dragNote == null) return;
+        int count = list.Items.Count;
+        int target = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var row = list.GetItemRectangle(i);
+            if (point.Y > row.Top + row.Height / 2) target = i + 1;
+            else break;
+        }
+        int current = list.Items.IndexOf(dragNote);
+        if (target > current) target--;
+        if (target == current) return;
+        list.BeginUpdate();
+        try
+        {
+            list.Items.RemoveAt(current);
+            list.Items.Insert(target, dragNote);
+        }
+        finally { list.EndUpdate(); }
+        suppressClick = true;
+        list.Invalidate();
+        listScroll.Invalidate();
+    }
+
+    void AutoScrollDrag(Point point)
+    {
+        int edge = list.LogicalToDeviceUnits(28);
+        if (point.Y < edge && list.TopIndex > 0) list.TopIndex--;
+        else
+        {
+            int page = Math.Max(1, list.ClientSize.Height / list.ItemHeight);
+            int maxTop = Math.Max(0, list.Items.Count - page);
+            if (point.Y > list.ClientSize.Height - edge && list.TopIndex < maxTop) list.TopIndex++;
+        }
+        listScroll.Invalidate();
+    }
+
+    void PersistOrder()
+    {
+        try
+        {
+            var ids = list.Items.Cast<Note>().Select(note => note.Data.Id).ToArray();
+            store.ReorderNotes(ids);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Dialogs.Notice(FindForm(), "Não foi possível salvar a ordem das notas", error.Message);
+        }
     }
 
     void InvalidateNote(Note note)
@@ -308,6 +431,17 @@ internal sealed class NotesPanel : Panel
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsTranslateTransform);
         }
+        // alça de arrasto: 6 pontos na borda esquerda — cinza no hover,
+        // roxa enquanto a nota está sendo movida
+        if (note == hovered || note == dragNote)
+        {
+            var grip = GripBounds(e.Bounds);
+            using var dots = new SolidBrush(note == dragNote ? Theme.Accent : Theme.Muted);
+            for (int row = 0; row < 3; row++)
+                for (int col = 0; col < 2; col++)
+                    graphics.FillEllipse(dots,
+                        grip.Left + D(2) + col * D(6), grip.Top + D(2) + row * D(7), D(3), D(3));
+        }
         var date = new Rectangle(card.Right - D(150), title.Top, D(102), title.Height);
         TextRenderer.DrawText(graphics, note.Updated.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
             Theme.Font(9), date, Theme.Muted, flags | TextFormatFlags.Right);
@@ -346,7 +480,9 @@ internal sealed class NotesPanel : Panel
             {
                 var selected = list.SelectedItem;
                 var first = list.TopIndex > 0 ? list.Items[list.TopIndex] : null;
-                if (list.Items.IndexOf(note) != 0)
+                // só a nota sem ordem manual vai para o topo ao editar —
+                // notas posicionadas pelo usuário ficam onde ele colocou
+                if (note.Data.Order < 0 && list.Items.IndexOf(note) != 0)
                 {
                     list.Items.Remove(note);
                     list.Items.Insert(0, note);
