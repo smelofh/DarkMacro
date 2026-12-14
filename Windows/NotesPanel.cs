@@ -6,6 +6,19 @@ namespace PainelAtalhos;
 
 internal sealed class NotesPanel : Panel
 {
+    // WS_EX_COMPOSITED no contêiner: os filhos (lista, scrollbar) são
+    // pintados fora da tela e compostos de uma vez — sem flicker visível
+    // durante o arrasto, como nas sub-abas do Registro Sales
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
+            return cp;
+        }
+    }
+
     static bool ScrollDebug = true;
     int drawCount;
     static void SLog(string msg)
@@ -40,6 +53,16 @@ internal sealed class NotesPanel : Panel
     bool loaded;
     int wheelRemainder;
     readonly System.Windows.Forms.Timer scrollSettle = new() { Interval = 140 };
+    // arrastar para reordenar: a alça aparece no hover, o cartão flutua
+    // num ghost (Form transparente) seguindo o cursor e o slot de destino
+    // mostra um contorno roxo discreto
+    Note? dragNote;
+    Point dragOrigin;
+    int dragGrabOffset, dragOriginalIndex;
+    bool dragging, suppressClick, orderDirty;
+    int dragDestChanges, dragPaints;
+    readonly DragGhostForm dragGhost = new();
+    readonly System.Windows.Forms.Timer dragScroll = new() { Interval = 50 };
 
     internal NotesPanel(SettingsStore store)
     {
@@ -54,10 +77,10 @@ internal sealed class NotesPanel : Panel
             DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 80, IntegralHeight = false,
             BorderStyle = BorderStyle.None, BackColor = Theme.Canvas, ForeColor = Theme.Text,
             AccessibleName = "Notas recentes"
-        }, 0, 56, 736, 458);
+        }, 0, 52, 736, 462);
         listScroll = Theme.Add(this, new NoteScrollBar(
             () => (list.TopIndex, Math.Max(1, list.ClientSize.Height / list.ItemHeight), list.Items.Count),
-            offset => { CommitTitleEdit(); SLog($"barscroll p={GetHashCode() & 0xffff:x4} -> {offset} (top={list.TopIndex})"); list.TopIndex = offset; list.HideScrollBar(); }) { BackColor = Theme.Canvas }, 738, 56, 14, 458);
+            offset => { CommitTitleEdit(); SLog($"barscroll p={GetHashCode() & 0xffff:x4} -> {offset} (top={list.TopIndex})"); list.TopIndex = offset; list.HideScrollBar(); }) { BackColor = Theme.Canvas }, 738, 52, 14, 462);
         list.Paint += (_, _) => listScroll.Invalidate();
         list.MouseWheel += (_, e) => {
             CommitTitleEdit();
@@ -101,8 +124,9 @@ internal sealed class NotesPanel : Panel
             }
             if (animating.Count == 0) hoverTimer.Stop();
         };
-        Disposed += (_, _) => { hoverTimer.Dispose(); scrollSettle.Dispose(); };
+        Disposed += (_, _) => { hoverTimer.Dispose(); scrollSettle.Dispose(); dragScroll.Dispose(); dragGhost.Dispose(); };
         list.MouseClick += (_, e) => {
+            if (suppressClick) { suppressClick = false; return; }
             int index = list.IndexFromPoint(e.Location);
             if (e.Button != MouseButtons.Left || index < 0) return;
             var note = (Note)list.Items[index];
@@ -120,7 +144,131 @@ internal sealed class NotesPanel : Panel
             if (e.KeyCode == Keys.Delete) Delete(note);
             else Open(note);
         };
+        // arrastar para reordenar — só começa pela alça (6 pontos), com
+        // 2+ notas; o gesto só vira arrasto após o DragSize do Windows
+        list.MouseDown += (_, e) => {
+            if (e.Button == MouseButtons.Left) CommitTitleEdit();
+            dragNote = null; dragging = false; suppressClick = false; orderDirty = false;
+            if (e.Button != MouseButtons.Left || list.Items.Count < 2) return;
+            int index = list.IndexFromPoint(e.Location);
+            if (index < 0) return;
+            var note = (Note)list.Items[index];
+            var row = list.GetItemRectangle(index);
+            var grip = Rectangle.Inflate(GripBounds(row),
+                list.LogicalToDeviceUnits(2), list.LogicalToDeviceUnits(2));
+            if (!grip.Contains(e.Location)) return;
+            dragNote = note;
+            dragOrigin = e.Location;
+            dragGrabOffset = e.Y - row.Top;
+            dragOriginalIndex = index;
+        };
+        list.MouseMove += (_, e) => {
+            if (dragNote == null) return; // UpdateHover já roda no handler acima
+            // se o botão já foi solto e o MouseUp se perdeu (ghost é outra
+            // janela), o próximo movimento encerra o arrasto na hora
+            if ((Control.MouseButtons & MouseButtons.Left) == 0) { EndDrag(true); return; }
+            if (!dragging)
+            {
+                var dragSize = SystemInformation.DragSize;
+                if (Math.Abs(e.X - dragOrigin.X) < dragSize.Width &&
+                    Math.Abs(e.Y - dragOrigin.Y) < dragSize.Height) return;
+                dragging = true;
+                suppressClick = true; // arrasto nunca abre/edita a nota
+                dragDestChanges = 0; dragPaints = 0;
+                animating.Clear();
+                hoverTimer.Stop();
+                SLog("DRAGSTART");
+                list.Capture = true;
+                dragScroll.Start();
+                list.Cursor = Cursors.Hand;
+            }
+            UpdateGhost();
+        };
+        list.MouseUp += (_, e) => {
+            if (dragNote == null) return;
+            if (!dragging) { dragNote = null; return; } // foi clique, não arrasto
+            EndDrag(true);
+        };
+        // se a captura se perde sem MouseUp (outra janela, Alt+Tab), o
+        // MouseCaptureChanged encerra o arrasto em vez de ficar preso
+        list.MouseCaptureChanged += (_, _) => {
+            if (dragging && !list.Capture) EndDrag(true);
+        };
+        // troca de tela com o arrasto ativo cancela sem gravar
+        VisibleChanged += (_, _) => { if (!Visible && dragging) EndDrag(false); };
+        dragScroll.Tick += (_, _) => {
+            if (!dragging || dragNote == null) { dragScroll.Stop(); return; }
+            if ((Control.MouseButtons & MouseButtons.Left) == 0) { EndDrag(true); return; }
+            // perda de foco da janela no meio do arrasto cancela
+            if (FindForm() is { } host && Form.ActiveForm != host) { EndDrag(false); return; }
+            UpdateGhost();
+        };
         empty = Theme.Label(this, "Nenhuma nota ainda.", 0, 62, 752, 32, Theme.Muted);
+        // cartão flutuante do arrasto — Form sem borda com TransparencyKey
+        // na cor do tema: tudo que não é o cartão some por pixel (cantos
+        // inclusos, sem halo rosado), não rouba foco nem vai p/ taskbar
+        dragGhost.PaintOverlay = e => {
+            if (dragNote != null)
+            {
+                var card = new Rectangle(0, 0, dragGhost.Width, dragGhost.Height);
+                // itemBounds "virtual": Inflate(+2,+4) faz GripBounds cair na
+                // mesma posição relativa do cartão real na lista
+                var itemBounds = Rectangle.Inflate(card,
+                    list.LogicalToDeviceUnits(2), list.LogicalToDeviceUnits(4));
+                PaintNoteCard(e.Graphics, dragNote, card, itemBounds, ghost: true);
+            }
+        };
+        // Esc ou perda de foco no meio do arrasto cancela e restaura a ordem
+        list.Leave += (_, _) => { if (dragging) EndDrag(false); };
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape && dragging && dragNote != null)
+        {
+            EndDrag(false);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    /// <summary>Único ponto de saída do arrasto: remove o ghost, solta a
+    /// captura, refaz o layout e — se <paramref name="commit"/> for falso
+    /// (Esc, perda de foco, troca de tela) — devolve a nota ao índice
+    /// original sem gravar. Se verdadeiro (MouseUp/botão solto), grava a
+    /// ordem quando ela mudou.</summary>
+    void EndDrag(bool commit)
+    {
+        var note = dragNote;
+        if (note == null) return;
+        SLog($"DRAGEND changes={dragDestChanges} paints={dragPaints}");
+        bool dirty = orderDirty;
+        orderDirty = false;
+        dragNote = null;
+        dragging = false;
+        suppressClick = true; // terminar um arrasto nunca vira clique
+        list.Capture = false;
+        dragScroll.Stop();
+        dragGhost.Hide();
+        if (!commit)
+        {
+            int original = dragOriginalIndex;
+            int current = list.Items.IndexOf(note);
+            if (current >= 0 && original >= 0 && current != original)
+            {
+                list.BeginUpdate();
+                try
+                {
+                    list.Items.RemoveAt(current);
+                    list.Items.Insert(Math.Min(original, list.Items.Count), note);
+                }
+                finally { list.EndUpdate(); }
+            }
+        }
+        list.Invalidate();
+        listScroll.Invalidate();
+        UpdateHover(list.PointToClient(Cursor.Position));
+        if (commit && dirty) PersistOrder();
     }
 
     internal bool LoadNotes()
@@ -128,7 +276,12 @@ internal sealed class NotesPanel : Panel
         if (loaded) return true;
         try
         {
-            var notes = store.LoadNotes().OrderByDescending(note => note.Updated).Select(note => new Note(note)).ToArray();
+            // notas com Order manual ficam na posição gravada; as demais
+            // (novas, nunca arrastadas) vêm primeiro por data, como antes
+            var notes = store.LoadNotes()
+                .OrderBy(note => note.Order < 0 ? 0 : 1)
+                .ThenBy(note => note.Order < 0 ? -note.Updated.Ticks : (long)note.Order)
+                .Select(note => new Note(note)).ToArray();
             list.Items.AddRange(notes);
             listScroll.Invalidate();
             empty.Visible = notes.Length == 0;
@@ -145,15 +298,23 @@ internal sealed class NotesPanel : Panel
     Rectangle TrashBounds(Rectangle row)
     {
         int D(int value) => list.LogicalToDeviceUnits(value);
-        return new Rectangle(row.Right - D(44), row.Top + D(10), D(30), D(30));
+        // 30 px de altura centralizados no centro do cartão (row.Top+40)
+        return new Rectangle(row.Right - D(44), row.Top + D(25), D(30), D(30));
     }
 
     Rectangle TitleBounds(Note note, Rectangle row)
     {
         int D(int value) => list.LogicalToDeviceUnits(value);
         var card = Rectangle.Inflate(row, -D(2), -D(4));
-        return new Rectangle(card.Left + D(28), card.Top + D(8), card.Width - D(188), D(30));
+        return TitleRect(card, D);
     }
+
+    /// <summary>Retângulo do título: 10 px depois do último ponto da alça,
+    /// centralizado na vertical do cartão. A margem direita é fixa para a
+    /// data e a lixeira — o espaço da lixeira fica sempre reservado.</summary>
+    static Rectangle TitleRect(Rectangle card, Func<int, int> D) =>
+        new(card.Left + D(40), card.Top + (card.Height - D(30)) / 2,
+            card.Width - D(200), D(30));
 
     Rectangle PencilBounds(Note note, Rectangle row)
     {
@@ -165,6 +326,100 @@ internal sealed class NotesPanel : Panel
         return new Rectangle(x, title.Top + D(2), D(26), D(26));
     }
 
+    /// <summary>Área clicável da alça de arrasto: cobre os seis pontos
+    /// (card.Left+21 a +30) com folga, sem encostar na barra nem no título.</summary>
+    Rectangle GripBounds(Rectangle row)
+    {
+        int D(int value) => list.LogicalToDeviceUnits(value);
+        var card = Rectangle.Inflate(row, -D(2), -D(4));
+        return new Rectangle(card.Left + D(17), card.Top, D(22), card.Height);
+    }
+
+    /// <summary>Move o ghost do cartão arrastado junto ao cursor (limitado à
+    /// área visível da lista) e reordena ao vivo só quando o cursor passa da
+    /// metade de um vizinho — uma troca por cruzamento, sem repintar o resto.</summary>
+    void UpdateGhost()
+    {
+        if (dragNote == null) return;
+        var point = list.PointToClient(Cursor.Position);
+        point.Y = Math.Clamp(point.Y, 0, Math.Max(0, list.ClientSize.Height - 1));
+        AutoScrollDrag(point);
+        int D(int value) => list.LogicalToDeviceUnits(value);
+        int cardHeight = list.ItemHeight - D(8);
+        int cardTop = Math.Clamp(point.Y - dragGrabOffset + D(4), 0,
+            Math.Max(0, list.ClientSize.Height - cardHeight));
+        var size = new Size(list.ClientSize.Width - D(4), cardHeight);
+        if (dragGhost.Size != size) dragGhost.Size = size;
+        if (dragGhost.Owner == null) dragGhost.Owner = FindForm();
+        if (!dragGhost.Visible) dragGhost.Show();
+        // o conteúdo do ghost é estático — só a posição muda, sem repaint
+        dragGhost.Location = list.PointToScreen(new Point(D(2), cardTop));
+        UpdateDragTarget(point);
+    }
+
+    /// <summary>Move o item arrastado ao vivo quando o cursor cruza a metade
+    /// de um vizinho — os outros cartões abrem espaço. A posição final já
+    /// fica na lista; o drop só persiste a ordem.</summary>
+    void UpdateDragTarget(Point point)
+    {
+        if (dragNote == null) return;
+        int count = list.Items.Count;
+        int current = list.Items.IndexOf(dragNote);
+        int target = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var row = list.GetItemRectangle(i);
+            if (point.Y > row.Top + row.Height / 2) target = i + 1;
+            else break;
+        }
+        int drop = target > current ? target - 1 : target;
+        if (drop == current) return;
+        dragDestChanges++;
+        SLog($"DEST {current}->{drop} y={point.Y}");
+        list.BeginUpdate();
+        try
+        {
+            list.Items.RemoveAt(current);
+            list.Items.Insert(drop, dragNote);
+        }
+        finally { list.EndUpdate(); }
+        orderDirty = true;
+        // invalida só as fileiras que mudaram de lugar — o resto dos
+        // cartões não é apagado nem redesenhado
+        int lo = Math.Min(current, drop), hi = Math.Max(current, drop);
+        var first = list.GetItemRectangle(lo);
+        var last = list.GetItemRectangle(Math.Min(hi, list.Items.Count - 1));
+        list.Invalidate(new Rectangle(0, first.Top, list.ClientSize.Width,
+            Math.Max(1, last.Bottom - first.Top)));
+        listScroll.Invalidate();
+    }
+
+    void AutoScrollDrag(Point point)
+    {
+        int edge = list.LogicalToDeviceUnits(28);
+        if (point.Y < edge && list.TopIndex > 0) list.TopIndex--;
+        else
+        {
+            int page = Math.Max(1, list.ClientSize.Height / list.ItemHeight);
+            int maxTop = Math.Max(0, list.Items.Count - page);
+            if (point.Y > list.ClientSize.Height - edge && list.TopIndex < maxTop) list.TopIndex++;
+        }
+        listScroll.Invalidate();
+    }
+
+    void PersistOrder()
+    {
+        try
+        {
+            var ids = list.Items.Cast<Note>().Select(note => note.Data.Id).ToArray();
+            store.ReorderNotes(ids);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Dialogs.Notice(FindForm(), "Não foi possível salvar a ordem das notas", error.Message);
+        }
+    }
+
     void InvalidateNote(Note note)
     {
         int index = list.Items.IndexOf(note);
@@ -173,7 +428,9 @@ internal sealed class NotesPanel : Panel
 
     void UpdateHover(Point point)
     {
-        if (scrollSettle.Enabled) return;
+        // durante o arrasto não há hover: o cursor está no ghost, e a
+        // animação de hover repintaria os cartões a cada 16 ms (o "piscar")
+        if (dragging || scrollSettle.Enabled) return;
         int index = list.ClientRectangle.Contains(point) ? list.IndexFromPoint(point) : -1;
         var next = index < 0 ? null : (Note)list.Items[index];
         bool trash = next != null && TrashBounds(list.GetItemRectangle(index)).Contains(point);
@@ -280,40 +537,71 @@ internal sealed class NotesPanel : Panel
     {
         if (e.Index < 0 || e.Index >= list.Items.Count) return;
         drawCount++;
+        if (dragging) dragPaints++;
         SLog($"draw p={GetHashCode() & 0xffff:x4} idx={e.Index} top={list.TopIndex}");
         using var buffer = BufferedGraphicsManager.Current.Allocate(e.Graphics, e.Bounds);
         var graphics = buffer.Graphics;
         var note = (Note)list.Items[e.Index];
         int D(int value) => list.LogicalToDeviceUnits(value);
         var card = Rectangle.Inflate(e.Bounds, -D(2), -D(4));
-        using var background = new SolidBrush(Theme.Canvas);
-        graphics.FillRectangle(background, e.Bounds);
+        using (var background = new SolidBrush(Theme.Canvas))
+            graphics.FillRectangle(background, e.Bounds);
+        // durante o arrasto o slot vira um contorno roxo discreto — os
+        // outros cartões abrem espaço ao redor e o cartão real flutua no ghost
+        if (dragging && note == dragNote)
+            DrawDropSlot(graphics, card);
+        else
+            PaintNoteCard(graphics, note, card, e.Bounds, ghost: false);
+        buffer.Render(e.Graphics);
+    }
+
+    /// <summary>Desenha o cartão da nota. <paramref name="card"/> é o retângulo
+    /// arredondado; <paramref name="itemBounds"/> é a fileira inteira (usado
+    /// pelas áreas de lápis/lixeira/alça). No ghost, lápis e lixeira somem.</summary>
+    void PaintNoteCard(Graphics graphics, Note note, Rectangle card, Rectangle itemBounds, bool ghost)
+    {
+        int D(int value) => list.LogicalToDeviceUnits(value);
         Color Blend(Color from, Color to) => Color.FromArgb(
             (int)(from.R + (to.R - from.R) * note.Hover),
             (int)(from.G + (to.G - from.G) * note.Hover),
             (int)(from.B + (to.B - from.B) * note.Hover));
         Theme.Rounded(graphics, card, D(10), Blend(Theme.Card, Theme.Selected),
             Blend(Theme.Border, Theme.Accent));
+        // barra roxa: 3 px a 8 px da borda, 12 px de folga em cima/embaixo —
+        // 10 px depois começam os seis pontos, sempre visíveis
         using var stripe = new SolidBrush(Theme.Accent);
-        graphics.FillRectangle(stripe, card.Left + D(14), card.Top + D(15), D(3), card.Height - D(30));
+        graphics.FillRectangle(stripe, card.Left + D(8), card.Top + D(12), D(3), card.Height - D(24));
         var flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsTranslateTransform;
-        var title = new Rectangle(card.Left + D(28), card.Top + D(8), card.Width - D(188), D(30));
+        var title = TitleRect(card, D);
         TextRenderer.DrawText(graphics, note.Title, Theme.Font(11, true), title, Theme.Text, flags);
-        if (note == hovered)
+        if (!ghost && note == hovered)
         {
-            var pencil = PencilBounds(note, e.Bounds);
+            var pencil = PencilBounds(note, itemBounds);
             Theme.Rounded(graphics, pencil, D(7), Theme.Selected, Theme.Selected);
             TextRenderer.DrawText(graphics, "✎", Theme.Font(11), pencil, Theme.Accent,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsTranslateTransform);
         }
+        // alça de arrasto: 6 pontos (2×3) sempre visíveis — cinza discreto,
+        // claros no hover, roxos enquanto a nota está sendo movida
+        {
+            int dot = D(3), pitchX = D(6), pitchY = D(7);
+            int blockW = pitchX + dot, blockH = pitchY * 2 + dot;
+            int ox = card.Left + D(21);
+            int oy = card.Top + (card.Height - blockH) / 2;
+            using var dots = new SolidBrush(note == dragNote ? Theme.Accent :
+                note == hovered ? Theme.Text : Theme.Muted);
+            for (int row = 0; row < 3; row++)
+                for (int col = 0; col < 2; col++)
+                    graphics.FillEllipse(dots, ox + col * pitchX, oy + row * pitchY, dot, dot);
+        }
         var date = new Rectangle(card.Right - D(150), title.Top, D(102), title.Height);
         TextRenderer.DrawText(graphics, note.Updated.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
             Theme.Font(9), date, Theme.Muted, flags | TextFormatFlags.Right);
-        if (note == hovered)
+        if (!ghost && note == hovered)
         {
-            var trash = TrashBounds(e.Bounds);
+            var trash = TrashBounds(itemBounds);
             var fill = overTrash ? Theme.Badge : Theme.Selected;
             Theme.Rounded(graphics, trash, D(7), fill, fill);
             using var pen = new Pen(overTrash ? Theme.Error : Theme.Muted, Math.Max(1, D(1)))
@@ -329,9 +617,25 @@ internal sealed class NotesPanel : Panel
         }
         int split = note.Text.IndexOf('\n');
         string preview = split < 0 ? "" : note.Text[(split + 1)..].Trim().ReplaceLineEndings(" ");
-        TextRenderer.DrawText(graphics, preview, Theme.Font(9), new Rectangle(title.X, title.Bottom,
-            card.Width - D(52), D(32)), Theme.Muted, flags);
-        buffer.Render(e.Graphics);
+        TextRenderer.DrawText(graphics, preview, Theme.Font(9),
+            new Rectangle(title.X, card.Top + D(52), card.Width - D(52), D(18)), Theme.Muted, flags);
+    }
+
+    /// <summary>Contorno roxo discreto que marca o slot de destino durante
+    /// o arrasto — só o traço, sem preenchimento.</summary>
+    void DrawDropSlot(Graphics graphics, Rectangle card)
+    {
+        int D(int value) => list.LogicalToDeviceUnits(value);
+        int d = Math.Min(D(10) * 2, Math.Min(card.Width - 1, card.Height - 1));
+        using var path = new System.Drawing.Drawing2D.GraphicsPath();
+        path.AddArc(card.X, card.Y, d, d, 180, 90);
+        path.AddArc(card.Right - d - 1, card.Y, d, d, 270, 90);
+        path.AddArc(card.Right - d - 1, card.Bottom - d - 1, d, d, 0, 90);
+        path.AddArc(card.X, card.Bottom - d - 1, d, d, 90, 90);
+        path.CloseFigure();
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var pen = new Pen(Color.FromArgb(150, Theme.Accent), Math.Max(1, D(1)));
+        graphics.DrawPath(pen, path);
     }
 
     bool Write(Note note, string text, string? title, Control owner)
@@ -346,7 +650,9 @@ internal sealed class NotesPanel : Panel
             {
                 var selected = list.SelectedItem;
                 var first = list.TopIndex > 0 ? list.Items[list.TopIndex] : null;
-                if (list.Items.IndexOf(note) != 0)
+                // só a nota sem ordem manual vai para o topo ao editar —
+                // notas posicionadas pelo usuário ficam onde ele colocou
+                if (note.Data.Order < 0 && list.Items.IndexOf(note) != 0)
                 {
                     list.Items.Remove(note);
                     list.Items.Insert(0, note);
@@ -439,6 +745,30 @@ internal sealed class NotesPanel : Panel
         windows.Add(note, window);
         window.Show();
         editor.Focus();
+    }
+
+    /// <summary>Cartão flutuante do arrasto: Form sem borda com
+    /// TransparencyKey na cor do tema — só o cartão é visível, cantos e
+    /// bordas anti-aliasing fundem com o fundo (sem halo colorido), não
+    /// rouba foco e não aparece na barra de tarefas.</summary>
+    sealed class DragGhostForm : Form
+    {
+        public Action<PaintEventArgs>? PaintOverlay;
+        public DragGhostForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Theme.Canvas;
+            TransparencyKey = Theme.Canvas;
+            DoubleBuffered = true;
+        }
+        protected override bool ShowWithoutActivation => true;
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Theme.Canvas);
+            PaintOverlay?.Invoke(e);
+        }
     }
 
     sealed class TitleEditFrame : Panel
