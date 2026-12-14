@@ -337,22 +337,6 @@ namespace PainelAtalhos
             }
         }
 
-        /// <summary>Persiste a ordem manual das notas: cada id recebe seu
-        /// índice na lista exibida. Notas sem Order (&lt;0) continuam sendo
-        /// ordenadas por data, como antes.</summary>
-        internal void ReorderNotes(IReadOnlyList<string> orderedIds)
-        {
-            lock (saveLock)
-            {
-                var positions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < orderedIds.Count; i++) positions[orderedIds[i]] = i;
-                var next = notes.Select(note => positions.TryGetValue(note.Id, out int order)
-                    ? note with { Order = order } : note).ToList();
-                Write(savedSettings ?? Settings.Defaults(), next);
-                notes = next;
-            }
-        }
-
         internal SavedNote[] LoadNotes()
         {
             lock (saveLock)
@@ -433,7 +417,7 @@ namespace PainelAtalhos
         static string Decode(string value) { return value.Replace("%0A", "\n").Replace("%0D", "\r").Replace("%09", "\t").Replace("%25", "%"); }
     }
 
-    internal sealed record SavedNote(string Id, string Text, DateTime Updated, int Width = 0, int Height = 0, string? Title = null, int Order = -1);
+    internal sealed record SavedNote(string Id, string Text, DateTime Updated, int Width = 0, int Height = 0, string? Title = null);
 
     internal sealed record SettingsDocument(int Version, bool Active, string Attendant, List<Shortcut> Entries, List<SavedNote>? Notes = null);
 
