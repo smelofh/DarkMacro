@@ -21,9 +21,6 @@ internal static class SeparateTaskbar
     /// <summary>Janela de nota: todas as notas agrupam num botão próprio.</summary>
     public static void ParaNota(Form form) => Aplicar(form, "DarkMacro.Nota");
 
-    /// <summary>Janela destacada do Registro Sales: botão próprio na barra de tarefas.</summary>
-    public static void ParaRegistro(Form form) => Aplicar(form, "DarkMacro.RegistroSales");
-
     static void Aplicar(Form form, string id)
     {
         // o handle pode ainda não existir — aplica quando for criado
@@ -43,6 +40,7 @@ internal static class SeparateTaskbar
             if (id != null) { texto = Marshal.StringToHGlobalUni(id); pv.pointer = texto; }
             var key = KeyAppId;
             store.SetValue(ref key, ref pv);
+            store.Commit();
             if (texto != IntPtr.Zero) Marshal.FreeHGlobal(texto);
             Marshal.ReleaseComObject(store);
         }

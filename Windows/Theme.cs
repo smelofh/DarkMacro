@@ -40,8 +40,6 @@ namespace PainelAtalhos
         public const int ContentTop = 88;
         public const int ContentWidth = 752;
         public const int ContentHeight = 512;
-        // amarelo dos atalhos informativos (rodapÃ© do Registro Sales)
-        public static readonly Color Shortcut = Color.FromArgb(255, 205, 80);
 
         static readonly Dictionary<(string Family, float Size, bool Bold), Font> Fonts = new();
         static Font CachedFont(string family, float size, bool bold)
@@ -336,7 +334,7 @@ namespace PainelAtalhos
 
     /// <summary>BotÃ£o de navegaÃ§Ã£o lateral: mesma pintura do ThemeButton,
     /// com um Ã­cone vetorial simples Ã  esquerda e o texto recuado.
-    /// icon: 0=Macros 1=Alarmes 2=Notas 3=Registro 4=Config.</summary>
+    /// icon: 0=Macros 1=Alarmes 2=Notas 3=Config.</summary>
     internal class NavButton : ThemeButton
     {
         readonly int icon;
@@ -392,11 +390,6 @@ namespace PainelAtalhos
                     g.DrawRectangle(pen, R(5, 3.5f, 10, 13));
                     g.DrawLine(pen, P(7.5f, 8), P(12.5f, 8));
                     g.DrawLine(pen, P(7.5f, 11), P(12.5f, 11));
-                    break;
-                case 3: // Registro â€” prancheta com traÃ§o
-                    g.DrawRectangle(pen, R(5, 3.5f, 10, 13));
-                    g.DrawLine(pen, P(7.5f, 8), P(12.5f, 8));
-                    g.DrawLine(pen, P(7.5f, 12), P(12.5f, 12));
                     break;
                 default: // Config â€” trÃªs controles deslizantes
                     for (int i = 0; i < 3; i++)

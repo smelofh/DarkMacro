@@ -26,7 +26,7 @@ namespace PainelAtalhos
                 bool hasData = false;
                 foreach (var format in source?.GetFormats(false) ?? [])
                 {
-                    var data = source!.GetData(format, false);
+                    var data = source!.GetData(format, false) ?? source.GetData(format, true);
                     if (data == null) continue;
                     saved.SetData(format, false, data);
                     hasData = true;

@@ -8,7 +8,7 @@ internal sealed class NotesPanel : Panel
 {
     // WS_EX_COMPOSITED no contêiner: os filhos (lista, scrollbar) são
     // pintados fora da tela e compostos de uma vez — sem flicker visível
-    // durante o arrasto, como nas sub-abas do Registro Sales
+    // durante o arrasto
     protected override CreateParams CreateParams
     {
         get
@@ -19,7 +19,7 @@ internal sealed class NotesPanel : Panel
         }
     }
 
-    static bool ScrollDebug = true;
+    static bool ScrollDebug = false;
     int drawCount;
     static void SLog(string msg)
     {
@@ -77,10 +77,10 @@ internal sealed class NotesPanel : Panel
             DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 80, IntegralHeight = false,
             BorderStyle = BorderStyle.None, BackColor = Theme.Canvas, ForeColor = Theme.Text,
             AccessibleName = "Notas recentes"
-        }, 0, 52, 736, 462);
+        }, 0, 52, 736, 460);
         listScroll = Theme.Add(this, new NoteScrollBar(
             () => (list.TopIndex, Math.Max(1, list.ClientSize.Height / list.ItemHeight), list.Items.Count),
-            offset => { CommitTitleEdit(); SLog($"barscroll p={GetHashCode() & 0xffff:x4} -> {offset} (top={list.TopIndex})"); list.TopIndex = offset; list.HideScrollBar(); }) { BackColor = Theme.Canvas }, 738, 52, 14, 462);
+            offset => { CommitTitleEdit(); SLog($"barscroll p={GetHashCode() & 0xffff:x4} -> {offset} (top={list.TopIndex})"); list.TopIndex = offset; list.HideScrollBar(); }) { BackColor = Theme.Canvas }, 738, 52, 14, 460);
         list.Paint += (_, _) => listScroll.Invalidate();
         list.MouseWheel += (_, e) => {
             CommitTitleEdit();
@@ -739,9 +739,13 @@ internal sealed class NotesPanel : Panel
             window.Text = note.Title + " · DarkMacro";
             return true;
         }
-        editor.TextChanged += (_, _) => Save();
+        // debounce: sem isso cada tecla regravava o darksave.dmacro inteiro
+        // (serialização + File.Move) na thread de UI — lag ao digitar
+        var saveTimer = new System.Windows.Forms.Timer { Interval = 500 };
+        saveTimer.Tick += (_, _) => { saveTimer.Stop(); Save(); };
+        editor.TextChanged += (_, _) => { saveTimer.Stop(); saveTimer.Start(); };
         window.FormClosing += (_, e) => { if (!Save()) e.Cancel = true; else SaveSize(); };
-        window.FormClosed += (_, _) => windows.Remove(note);
+        window.FormClosed += (_, _) => { windows.Remove(note); saveTimer.Dispose(); };
         windows.Add(note, window);
         window.Show();
         editor.Focus();

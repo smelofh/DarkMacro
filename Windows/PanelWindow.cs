@@ -24,12 +24,11 @@ namespace PainelAtalhos
         readonly MacroSwitch toggle, selectionMode, pressEnter;
     MacroSwitch? macrosSwitch;
         readonly AlarmPanel alarms;
-        // telas preguiçosas: Notas, Registro Sales e Config só são criadas
+        // telas preguiçosas: Notas e Config só são criadas
         // na primeira abertura — cada Scintilla/IO adiado deixa a janela
         // aparecer mais rápido. Alarmes e Macros nascem junto (os alarmes
         // precisam funcionar desde o início).
         NotesPanel? notes;
-        RegistroSales.RegistroSalesPanel? registroSales;
         Panel? configPanel;
         readonly UpdateButton update;
         bool checkingUpdates, requestedUpdateResult;
@@ -46,7 +45,7 @@ namespace PainelAtalhos
         Action? refreshGreeting;          // atualiza a saudação do menu na hora
         bool focusAttendant;              // saudação clicada → abre Config com cursor no campo
         bool savingSettings, exitInProgress;
-        enum Section { Macros, Alarms, Notes, Config, Registro }
+        enum Section { Macros, Alarms, Notes, Config }
         Section current = Section.Macros;
         bool statusError;
         const string StatusHintAtivo = "Pressione uma tecla configurada para testar sua macro.";
@@ -116,9 +115,6 @@ namespace PainelAtalhos
             var left = Theme.Add(this, new Card(), Theme.ContentLeft, Theme.ContentTop, 250, Theme.ContentHeight);
             var right = Theme.Add(this, new Card(), Theme.ContentLeft + 266, Theme.ContentTop, 486, Theme.ContentHeight);
             alarms = Theme.Add(this, new AlarmPanel(), Theme.ContentLeft, Theme.ContentTop, Theme.ContentWidth, Theme.ContentHeight);
-            // Registro\ ao lado do exe é criado já na abertura, mesmo sem
-            // abrir a aba Registro Sales (os TXTs diários moram lá)
-            RegistroSales.RegistroStorage.GarantirPasta();
             MacroSwitch? startupSwitch = null; // Config pode ainda não existir quando a bandeja alterna
             void ChangeStartup() => Try(() => {
                 DesktopPreferences.StartWithWindows = !DesktopPreferences.StartWithWindows;
@@ -171,7 +167,7 @@ namespace PainelAtalhos
             }
             var nextAlarm = Theme.Label(this, "Próximo alarme · —", 739, 23, 237, 40, Theme.Accent, 11, true);
             nextAlarm.TextAlign = ContentAlignment.MiddleRight;
-            ThemeButton macrosTab = null!, alarmTab = null!, notesTab = null!, configTab = null!, registroTab = null!;
+            ThemeButton macrosTab = null!, alarmTab = null!, notesTab = null!, configTab = null!;
             alarms.ClockCorrected += ShowClockToast;
             Action updateSyncHeader = () => {
                 nextAlarm.Visible = current == Section.Macros;
@@ -186,8 +182,6 @@ namespace PainelAtalhos
                 // telas preguiçosas: criadas só na primeira abertura da aba
                 if (tab == Section.Notes && notes == null)
                     notes = Theme.Add(this, new NotesPanel(store), Theme.ContentLeft, Theme.ContentTop, Theme.ContentWidth, Theme.ContentHeight);
-                if (tab == Section.Registro && registroSales == null)
-                    registroSales = Theme.Add(this, new RegistroSales.RegistroSalesPanel(), Theme.ContentLeft, Theme.ContentTop, Theme.ContentWidth, Theme.ContentHeight);
                 if (tab == Section.Config && configPanel == null)
                     configPanel = BuildConfig();
                 left.Visible = right.Visible = current == Section.Macros;
@@ -204,11 +198,10 @@ namespace PainelAtalhos
                     focusAttendant = false;
                     BeginInvoke(() => { nameEditor?.Focus(); nameEditor?.SelectAll(); });
                 }
-                if (registroSales != null) registroSales.Visible = current == Section.Registro;
                 alarms.Visible = current == Section.Alarms;
                 updateSyncHeader();
-                section.Text = current == Section.Notes ? "Notas" : current == Section.Config ? "Config" : current == Section.Registro ? "Registro Sales" : current == Section.Alarms ? "Alarmes da jornada" : "Suas macros";
-                subtitle.Text = current == Section.Notes ? "Anotações para consultar durante o atendimento." : current == Section.Config ? "Preferências do DarkMacro e da jornada." : current == Section.Registro ? "Registro de atendimento do Sales" : current == Section.Alarms ? "Início de pausa/lanche e saída avisam 5 min e 15s antes. Retornos, 1min15s." :
+                section.Text = current == Section.Notes ? "Notas" : current == Section.Config ? "Config" : current == Section.Alarms ? "Alarmes da jornada" : "Suas macros";
+                subtitle.Text = current == Section.Notes ? "Anotações para consultar durante o atendimento." : current == Section.Config ? "Preferências do DarkMacro e da jornada." : current == Section.Alarms ? "Início de pausa/lanche e saída avisam 5 min e 15s antes. Retornos, 1min15s." :
                     "Respostas prontas a uma tecla de distância.";
                 // rodapé de atalhos só aparece na tela de Macros; erros de
                 // outras telas voltam a mostrar a barra via Report()
@@ -220,14 +213,13 @@ namespace PainelAtalhos
                         status.Text = settings.Active ? StatusHintAtivo : StatusHintPausado;
                 }
                 configTab.MarkSelected(current == Section.Config);
-                registroTab.MarkSelected(current == Section.Registro);
                 macrosTab.MarkSelected(current == Section.Macros);
                 alarmTab.MarkSelected(current == Section.Alarms);
                 // anel de foco só vale durante a navegação por teclado — se a
                 // troca de tela foi programática (ex.: alarme), o foco ficava
                 // "preso" no botão anterior e a borda roxa não saía
                 macrosTab.ClearFocusRing(); alarmTab.ClearFocusRing();
-                notesTab.ClearFocusRing(); configTab.ClearFocusRing(); registroTab.ClearFocusRing();
+                notesTab.ClearFocusRing(); configTab.ClearFocusRing();
             };
             var navigation = Theme.Add(sidebar, new FlowLayoutPanel {
                 FlowDirection = FlowDirection.TopDown, WrapContents = false
@@ -249,12 +241,7 @@ namespace PainelAtalhos
                 if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Notes);
             });
             notesTab.Margin = macrosTab.Margin;
-            // Registro Sales acima de Config na navegação
-            registroTab = AddNav("Registro Sales", 3, async () => {
-                if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Registro);
-            });
-            registroTab.Margin = macrosTab.Margin;
-            configTab = AddNav("Config", 4, async () => {
+            configTab = AddNav("Config", 3, async () => {
                 if (current != Section.Macros || await ConfirmDraft()) switchTab(Section.Config);
             });
             configTab.Margin = Padding.Empty;
@@ -369,9 +356,12 @@ namespace PainelAtalhos
                 UpdateSaveButton();
             };
 
-            status = Theme.Label(this, "", Theme.ContentLeft, 608, Theme.ContentWidth, 32, Theme.Muted);
+            // largura limitada para não desenhar sob o crédito no rodapé
+            status = Theme.Label(this, "", Theme.ContentLeft, 608, 400, 32, Theme.Muted);
             status.AutoEllipsis = true;
-            var credit = Theme.Label(this, "Feito com amor por", 650, 620, 102, 20, Theme.Muted, 8);
+            // recuado ~20px para a barra de progresso do UpdateButton (que
+            // cresce até x844 durante o download) não cobrir o coração
+            var credit = Theme.Label(this, "Feito com amor por", 630, 620, 102, 20, Theme.Muted, 8);
             credit.AutoSize = true;
             var author = Theme.Add(this, new FlatLinkLabel { Text = "Sergio Melo", LinkColor = Theme.Text,
                 ActiveLinkColor = Theme.Accent, VisitedLinkColor = Theme.Text, LinkBehavior = LinkBehavior.NeverUnderline,
@@ -487,7 +477,10 @@ namespace PainelAtalhos
             // se outra gravação estiver em curso, espera ela terminar — antes
             // o pedido era descartado em silêncio e o nome digitado se perdia
             for (int i = 0; i < 200 && savingSettings; i++) await Task.Delay(25);
-            if (savingSettings || nameEditor == null) return true;
+            // se a gravação anterior não liberou em ~5s, falha de verdade:
+            // o fechamento aborta com aviso em vez de perder o nome
+            if (savingSettings) return false;
+            if (nameEditor == null) return true;
             string value = nameEditor.Text.Trim();
             if (value == settings.Attendant) return true;
             try

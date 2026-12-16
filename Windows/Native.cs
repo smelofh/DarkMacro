@@ -161,6 +161,7 @@ namespace PainelAtalhos
 
         public static void Launch(string command)
         {
+            if (command.Length == 0) return;
             if ((Uri.TryCreate(command, UriKind.Absolute, out var url) &&
                 (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps)) || System.IO.File.Exists(command))
             {

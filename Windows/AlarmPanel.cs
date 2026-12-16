@@ -339,13 +339,16 @@ namespace PainelAtalhos
         {
             if (syncTimer.Elapsed >= nextSync) SyncClock();
             DateTime now = AlarmNow;
+            // só deriva real do relógio bloqueia os alarmes — fuso errado
+            // ainda mostra aviso e tenta corrigir, mas o NTP mantém os
+            // horários corretos e os alarmes disparam normalmente
             bool outOfSync = NtpClock.WindowsClockDiffers(UtcReference);
+            RequiresSync = NtpClock.ClockDrift(UtcReference);
             if (lastClockHour != now.Hour)
             {
                 lastClockHour = now.Hour;
                 ClockHourChanged?.Invoke();
             }
-            RequiresSync = outOfSync;
             if (!outOfSync && clockNoticePending)
             {
                 clockNoticePending = false;
@@ -353,12 +356,12 @@ namespace PainelAtalhos
             }
             bool render = ShouldRender();
             var next = schedule?.NextEvent();
-            if (outOfSync)
-            {
-                StopAlarmTimer();
-                MaybeCorrectClock(now);
-            }
+            // o alarme só para quando o RELÓGIO diverge de verdade — fuso
+            // errado continua corrigindo (aviso + tentativa), mas os
+            // alarmes seguem o horário NTP e disparam normalmente
+            if (RequiresSync) StopAlarmTimer();
             else if (!alarmTimer.Enabled) ScheduleAlarmTimer(now);
+            if (outOfSync) MaybeCorrectClock(now);
             if (render)
             {
                 UpdateTimeline(now);
@@ -371,13 +374,14 @@ namespace PainelAtalhos
 
         void UpdateTimeline(DateTime now)
         {
-            bool highlightNext = true;
+            bool highlightNext = true, changed = false;
             for (int i = 0; i < punches.Length; i++)
             {
                 bool elapsed = schedule != null && now >= schedule.Punches[i];
                 bool upcoming = schedule != null && !elapsed && highlightNext;
                 if (upcoming) highlightNext = false;
-                milestoneStates[i] = (elapsed ? 1 : 0) | (upcoming ? 2 : 0);
+                int state = (elapsed ? 1 : 0) | (upcoming ? 2 : 0);
+                if (milestoneStates[i] != state) { milestoneStates[i] = state; changed = true; }
             }
             // três estados: passado = cinza escurecido SEM negrito; próximo =
             // nome claro + hora roxa em negrito + "em XhYY" embaixo do nome;
@@ -388,7 +392,7 @@ namespace PainelAtalhos
                 punchNames[i].ForeColor = st == 2 ? Theme.Text : st == 1 ? Passed : Theme.Muted;
                 punches[i].ForeColor = st == 2 ? Theme.Accent : st == 1 ? Passed : Theme.Muted;
                 punches[i].Font = Theme.Font(11, st == 2);
-                punchIn[i].Text = st == 2 && schedule != null
+                punchIn[i].Text = milestoneStates[i] == 2 && schedule != null
                     ? TempoAte(schedule.Punches[i], now) : "";
                 // "em X" fica logo após o nome, na mesma linha — a posição é
                 // medida a cada atualização porque o nome muda de tamanho
@@ -398,7 +402,9 @@ namespace PainelAtalhos
                     punchIn[i].Left = Math.Min(49 + nomeW + 8, 268);
                 }
             }
-            if (schedule != null) timeline.Invalidate();
+            // só repinta quando algum marcador mudou de estado — antes
+            // invalidava o cartão inteiro a cada segundo à toa
+            if (changed) timeline.Invalidate();
         }
 
         /// <summary>"em 2h55" / "em 45min" / "em menos de 1min" até o próximo
@@ -589,7 +595,6 @@ namespace PainelAtalhos
             var next = schedule?.NextEvent();
             UpdateRing(now, render, RequiresSync, next);
             UpdateRingTimer(render, RequiresSync, next);
-            if (render) timeline.Invalidate(); // marcador do "agora" desliza liso
         }
 
         async void SyncClock()
@@ -654,6 +659,7 @@ namespace PainelAtalhos
                 int result = await Task.Run(() => NtpClock.SyncWindowsAsAdministrator());
                 if (IsDisposed) return;
                 if (result == 0) clockNoticePending = true;
+                else lastCorrectionAttempt = AlarmNow.AddHours(2); // falhou: próxima tentativa só em ~2h30, sem spam de UAC
                 Tick();
             }
             catch (Exception)

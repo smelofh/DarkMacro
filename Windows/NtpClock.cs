@@ -44,14 +44,28 @@ namespace PainelAtalhos
         [DllImport("kernel32.dll")]
         static extern void GetLocalTime(out SystemTime time);
 
-        public static bool WindowsClockDiffers(DateTime utcReference)
+        /// <summary>Deriva do relógio do Windows em UTC — independe do fuso
+        /// horário configurado. Só isso deve bloquear os alarmes.</summary>
+        internal static bool ClockDrift(DateTime utcReference)
+        {
+            return Math.Abs((utcReference - DateTime.UtcNow).TotalSeconds) >= 2;
+        }
+
+        /// <summary>Fuso do Windows diferente do de Brasília — o horário
+        /// mostrado pode estar "errado" para o usuário, mas o NTP continua
+        /// correto e os alarmes podem disparar normalmente.</summary>
+        internal static bool ZoneDiffers(DateTime utcReference)
         {
             SystemTime local;
             GetLocalTime(out local);
             var windowsTime = new DateTime(local.Year, local.Month, local.Day, local.Hour, local.Minute,
                 local.Second, local.Milliseconds);
-            return Math.Abs((utcReference - DateTime.UtcNow).TotalSeconds) >= 2 ||
-                (HasWindowsZone && Math.Abs((BrasiliaTime(utcReference) - windowsTime).TotalSeconds) >= 2);
+            return HasWindowsZone && Math.Abs((BrasiliaTime(utcReference) - windowsTime).TotalSeconds) >= 2;
+        }
+
+        public static bool WindowsClockDiffers(DateTime utcReference)
+        {
+            return ClockDrift(utcReference) || ZoneDiffers(utcReference);
         }
 
         public static int SyncWindows()
